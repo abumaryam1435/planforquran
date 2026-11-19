@@ -1,9 +1,10 @@
 import { getPageVerseDescription, getPageVerseSubset, PageSection, VerseRange, getActiveVersesForPageAndTask, parseVerseRangesFromArabicText } from './quranPageMapping';
-import { getAyahsForPageOffline } from './offlineQuranData';
+import { getAyahsByPagesOffline, getAyahsForPageOffline } from './offlineQuranData';
 
 export interface AyahInfo {
   numberInSurah: number;
   text: string;
+  page?: number;
   surah: {
     number: number;
     name: string;
@@ -52,54 +53,61 @@ export async function fetchActiveAyahsForTask(pages: number[], taskTitle: string
     taskTitle.includes("الربع") || 
     taskTitle.includes("النصف");
 
+  // Load local bundled Mushaf data once up-front for instant multi-page playback (e.g. full Mushaf, Juz, Surah)
+  const offlinePagesMap = await getAyahsByPagesOffline(pages);
+
   for (const page of pages) {
     const activeSubsets = getActiveVersesForPageAndTask(page, taskTitle);
-    let pageAyahs: AyahInfo[] = [];
+    let pageAyahs: AyahInfo[] = offlinePagesMap.get(page) || [];
 
-    try {
-      const pageUrl = `https://api.alquran.cloud/v1/page/${page}/quran-uthmani`;
-      let data: any = null;
+    if (pageAyahs.length === 0) {
+      try {
+        const pageUrl = `https://api.alquran.cloud/v1/page/${page}/quran-uthmani`;
+        let data: any = null;
 
-      if ('caches' in window) {
-        try {
-          const pageCache = await caches.open('quran-pages-v1');
-          const cachedRes = await pageCache.match(pageUrl);
-          if (cachedRes) {
-            data = await cachedRes.json();
-          }
-        } catch (cErr) {
-          console.warn("Cache match error in ayahFetcher:", cErr);
-        }
-      }
-
-      if (!data && typeof navigator !== 'undefined' && navigator.onLine) {
-        try {
-          const response = await fetch(pageUrl);
-          if (response.ok) {
-            data = await response.json();
-            if (data && data.code === 200 && 'caches' in window) {
-              const pageCache = await caches.open('quran-pages-v1');
-              await pageCache.put(pageUrl, new Response(JSON.stringify(data)));
+        if ('caches' in window) {
+          try {
+            const pageCache = await caches.open('quran-pages-v1');
+            const cachedRes = await pageCache.match(pageUrl);
+            if (cachedRes) {
+              data = await cachedRes.json();
             }
+          } catch (cErr) {
+            console.warn("Cache match error in ayahFetcher:", cErr);
           }
-        } catch (fetchErr) {
-          console.warn("Online fetch error in ayahFetcher:", fetchErr);
         }
-      }
 
-      if (data && data.code === 200 && data.data && data.data.ayahs) {
-        pageAyahs = data.data.ayahs;
-      } else {
-        // Instant full offline fallback from bundled Quran data!
+        if (!data && typeof navigator !== 'undefined' && navigator.onLine) {
+          try {
+            const response = await fetch(pageUrl);
+            if (response.ok) {
+              data = await response.json();
+              if (data && data.code === 200 && 'caches' in window) {
+                const pageCache = await caches.open('quran-pages-v1');
+                await pageCache.put(pageUrl, new Response(JSON.stringify(data)));
+              }
+            }
+          } catch (fetchErr) {
+            console.warn("Online fetch error in ayahFetcher:", fetchErr);
+          }
+        }
+
+        if (data && data.code === 200 && data.data && data.data.ayahs) {
+          pageAyahs = data.data.ayahs.map((a: AyahInfo) => ({ ...a, page: a.page ?? page }));
+        } else {
+          pageAyahs = await getAyahsForPageOffline(page);
+        }
+      } catch(e) {
+        console.warn('Falling back to offline Quran data for page', page, e);
         pageAyahs = await getAyahsForPageOffline(page);
       }
-    } catch(e) {
-      console.warn('Falling back to offline Quran data for page', page, e);
-      pageAyahs = await getAyahsForPageOffline(page);
     }
 
     if (pageAyahs && pageAyahs.length > 0) {
-      allActive = allActive.concat(pageAyahs.filter(a => isAyahActive(a, activeSubsets, hasStrictRestrictions)));
+      const filtered = pageAyahs
+        .filter(a => isAyahActive(a, activeSubsets, hasStrictRestrictions))
+        .map(a => (a.page ? a : { ...a, page }));
+      allActive = allActive.concat(filtered);
     }
   }
   return allActive;

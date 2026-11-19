@@ -10,15 +10,26 @@ export interface OfflineAyah {
 
 let cachedAllQuranData: OfflineAyah[] | null = null;
 let loadPromise: Promise<OfflineAyah[]> | null = null;
+const rawSurahNameToNumberMap: Record<string, number> = {};
 
-// Surah names map to surah numbers
-const surahNameToNumberMap: Record<string, number> = {};
-SURAH_METADATAList.forEach((meta, idx) => {
-  const surahNum = idx + 1;
-  const cleanName = meta.name.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').trim();
-  surahNameToNumberMap[cleanName] = surahNum;
-  surahNameToNumberMap[meta.name] = surahNum;
-});
+function normalizeArabicSurahName(name: string): string {
+  return name
+    .replace('سُورَةُ ', '')
+    .replace('سورة ', '')
+    .replace(/[\u0617-\u061A\u0640\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[أإآاٱ]/g, 'ا')
+    .replace(/[ةه]/g, 'ه')
+    .replace(/[ىي]/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/ء/g, '')
+    .replace(/\uFEFF/g, '')
+    .trim();
+}
+
+const normalizedMetaNames: string[] = SURAH_METADATAList.map((meta) =>
+  normalizeArabicSurahName(meta.name)
+);
 
 export async function getOfflineQuranData(): Promise<OfflineAyah[]> {
   if (cachedAllQuranData && cachedAllQuranData.length > 0) {
@@ -61,6 +72,18 @@ export async function getOfflineQuranData(): Promise<OfflineAyah[]> {
       const combined = chunks.flat();
 
       if (combined.length > 0) {
+        // Build exact 1..114 canonical map from ordered Mushaf data
+        let currentSurahNum = 0;
+        let lastRawName = '';
+        for (const item of combined) {
+          if (item.s !== lastRawName) {
+            currentSurahNum++;
+            lastRawName = item.s;
+            if (currentSurahNum <= 114) {
+              rawSurahNameToNumberMap[item.s] = currentSurahNum;
+            }
+          }
+        }
         cachedAllQuranData = combined;
         return combined;
       }
@@ -74,44 +97,45 @@ export async function getOfflineQuranData(): Promise<OfflineAyah[]> {
 }
 
 export function getSurahNumberFromName(surahName: string): number {
-  const clean = surahName
-    .replace('سُورَةُ ', '')
-    .replace('سورة ', '')
-    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
-    .replace(/[أإآاٱ]/g, 'ا')
-    .replace(/[ةه]/g, 'ه')
-    .replace(/[ىي]/g, 'ي')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ي')
-    .replace(/ء/g, '')
-    .trim();
+  if (rawSurahNameToNumberMap[surahName]) {
+    return rawSurahNameToNumberMap[surahName];
+  }
 
-  for (let i = 0; i < SURAH_METADATAList.length; i++) {
-    const metaClean = SURAH_METADATAList[i].name
-      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
-      .replace(/[أإآاٱ]/g, 'ا')
-      .replace(/[ةه]/g, 'ه')
-      .replace(/[ىي]/g, 'ي')
-      .replace(/ؤ/g, 'و')
-      .replace(/ئ/g, 'ي')
-      .replace(/ء/g, '')
-      .trim();
+  const clean = normalizeArabicSurahName(surahName);
+  const cleanNoAl = clean.startsWith('ال') ? clean.slice(2) : clean;
 
-    if (metaClean === clean || metaClean.includes(clean) || clean.includes(metaClean)) {
+  // 1. Exact normalized match first (prevents short names like ص or ق from matching longer names)
+  for (let i = 0; i < normalizedMetaNames.length; i++) {
+    const metaClean = normalizedMetaNames[i];
+    const metaNoAl = metaClean.startsWith('ال') ? metaClean.slice(2) : metaClean;
+    if (metaClean === clean || metaNoAl === cleanNoAl) {
       return i + 1;
+    }
+  }
+
+  // 2. Fallback substring match for longer names only
+  if (clean.length >= 3) {
+    for (let i = 0; i < normalizedMetaNames.length; i++) {
+      const metaClean = normalizedMetaNames[i];
+      if (metaClean.includes(clean) || clean.includes(metaClean)) {
+        return i + 1;
+      }
     }
   }
   return 1;
 }
 
-export async function getAyahsForPageOffline(page: number): Promise<{
+export interface OfflinePageAyah {
   numberInSurah: number;
   text: string;
+  page: number;
   surah: {
     number: number;
     name: string;
   };
-}[]> {
+}
+
+export async function getAyahsForPageOffline(page: number): Promise<OfflinePageAyah[]> {
   const allData = await getOfflineQuranData();
   const pageVerses = allData.filter((item) => item.p === page);
 
@@ -121,12 +145,43 @@ export async function getAyahsForPageOffline(page: number): Promise<{
     return {
       numberInSurah: item.n,
       text: item.u || item.t,
+      page: item.p,
       surah: {
         number: surahNum,
         name: surahMeta ? surahMeta.name : item.s.replace('سُورَةُ ', '').replace('سورة ', '')
       }
     };
   });
+}
+
+export async function getAyahsByPagesOffline(pages: number[]): Promise<Map<number, OfflinePageAyah[]>> {
+  const result = new Map<number, OfflinePageAyah[]>();
+  const allData = await getOfflineQuranData();
+  if (allData.length === 0) return result;
+
+  const pageSet = new Set(pages);
+  for (const item of allData) {
+    if (!pageSet.has(item.p)) continue;
+    const surahNum = getSurahNumberFromName(item.s);
+    const surahMeta = SURAH_METADATAList[surahNum - 1];
+    const entry: OfflinePageAyah = {
+      numberInSurah: item.n,
+      text: item.u || item.t,
+      page: item.p,
+      surah: {
+        number: surahNum,
+        name: surahMeta ? surahMeta.name : item.s.replace('سُورَةُ ', '').replace('سورة ', '')
+      }
+    };
+    const existing = result.get(item.p);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      result.set(item.p, [entry]);
+    }
+  }
+
+  return result;
 }
 
 export async function getVersesRangeText(surah: number, startAyah: number, endAyah: number): Promise<string> {

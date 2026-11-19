@@ -16,7 +16,7 @@ interface AudioContextType {
   currentSpeed: string;
   networkErrorNotification: string | null;
   setNetworkErrorNotification: (msg: string | null) => void;
-  playPages: (e: React.MouseEvent<HTMLButtonElement | HTMLDivElement> | null, task: Task, startAyahInfo?: {surah: number, numberInSurah: number}) => Promise<void>;
+  playPages: (e: React.MouseEvent<HTMLButtonElement | HTMLDivElement> | null, task: Task, startAyahInfo?: {surah?: number, numberInSurah?: number, page?: number}) => Promise<void>;
   playSingleAyah: (e: React.MouseEvent<HTMLButtonElement | HTMLDivElement> | null, ayah: AyahInfo) => Promise<void>;
   playCustomSequence: (ranges: {surah: number, start: number, end: number}[], ayahRepeat: number, sequenceRepeat: number) => Promise<void>;
   stopAudio: () => void;
@@ -359,7 +359,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     }
   };
 
-  const playPages = async (e: React.MouseEvent<HTMLButtonElement | HTMLDivElement> | null, task: Task, startAyahInfo?: {surah: number, numberInSurah: number}) => {
+  const playPages = async (e: React.MouseEvent<HTMLButtonElement | HTMLDivElement> | null, task: Task, startAyahInfo?: {surah?: number, numberInSurah?: number, page?: number}) => {
     if (e) e.stopPropagation();
     if (!task.pages || task.pages.length === 0) return;
     
@@ -426,7 +426,15 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     if (finalAyahs.length > 0) {
       let startIndex = 0;
       if (startAyahInfo) {
-        const foundIdx = finalAyahs.findIndex(a => a.surah.number === startAyahInfo.surah && a.numberInSurah === startAyahInfo.numberInSurah);
+        let foundIdx = -1;
+        if (startAyahInfo.surah !== undefined && startAyahInfo.numberInSurah !== undefined) {
+          foundIdx = finalAyahs.findIndex(
+            a => a.surah.number === startAyahInfo.surah && a.numberInSurah === startAyahInfo.numberInSurah
+          );
+        }
+        if (foundIdx === -1 && startAyahInfo.page !== undefined) {
+          foundIdx = finalAyahs.findIndex(a => a.page === startAyahInfo.page);
+        }
         if (foundIdx !== -1) startIndex = foundIdx;
       }
       setPlayingAyahIndex(startIndex);

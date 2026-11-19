@@ -419,7 +419,10 @@ export function QuranViewer({
   } = useAudio();
 
   const [effectivePageIndex, setEffectivePageIndex] = useState(0);
+  const effectivePageIndexRef = useRef(0);
+  effectivePageIndexRef.current = effectivePageIndex;
   const [effectivePages, setEffectivePages] = useState<number[]>(pages);
+  const [swipeDirection, setSwipeDirection] = useState(0);
   const [areControlsVisible, setAreControlsVisible] = useState(false);
   const [headerHeight, setHeaderHeight] = useState<number>(92);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -439,9 +442,55 @@ export function QuranViewer({
   useEffect(() => {
     if (pages && pages.length > 0) {
       setEffectivePages(pages);
+      effectivePageIndexRef.current = 0;
       setEffectivePageIndex(0);
     }
   }, [pages, isOpen]);
+
+  // Automatically turn to the reciter's page whenever the active recited ayah moves to another page
+  const currentPlayingAyah =
+    playingTaskId !== null && activeAyahs.length > 0 && playingAyahIndex < activeAyahs.length
+      ? activeAyahs[playingAyahIndex]
+      : null;
+
+  useEffect(() => {
+    if (!isOpen || !currentPlayingAyah || effectivePages.length <= 1) return;
+
+    let targetPage = currentPlayingAyah.page;
+    if (!targetPage || !effectivePages.includes(targetPage)) {
+      const targetSurah = currentPlayingAyah.surah.number;
+      const targetAyahNum = currentPlayingAyah.numberInSurah;
+      targetPage = effectivePages.find((p) => {
+        const ranges = getVerseRangeForPage(p);
+        return ranges.some((r) => {
+          const sNum =
+            typeof r.surah === 'number'
+              ? r.surah
+              : typeof r.surah === 'string' && /^\d+$/.test(r.surah)
+              ? parseInt(r.surah, 10)
+              : getSurahNumberByName(r.surah);
+          return sNum === targetSurah && targetAyahNum >= r.start && targetAyahNum <= r.end;
+        });
+      });
+    }
+
+    if (!targetPage) return;
+
+    const targetIdx = effectivePages.indexOf(targetPage);
+    if (targetIdx !== -1 && targetIdx !== effectivePageIndexRef.current) {
+      setSwipeDirection(targetIdx > effectivePageIndexRef.current ? 1 : -1);
+      effectivePageIndexRef.current = targetIdx;
+      setEffectivePageIndex(targetIdx);
+    }
+  }, [
+    isOpen,
+    playingTaskId,
+    playingAyahIndex,
+    currentPlayingAyah?.surah.number,
+    currentPlayingAyah?.numberInSurah,
+    currentPlayingAyah?.page,
+    effectivePages
+  ]);
 
   // Handle header height dynamically
   useEffect(() => {
@@ -973,7 +1022,6 @@ export function QuranViewer({
   };
 
   // Page Swiping gesture & Navigation
-  const [swipeDirection, setSwipeDirection] = useState(0);
   const [dragOffset, setDragOffset] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const lastNavTimeRef = useRef<number>(0);
@@ -1430,7 +1478,11 @@ export function QuranViewer({
                             currentCount: 0,
                             verseRanges: verseRanges
                           };
-                          await playPages(e, dummyTask);
+                          await playPages(
+                            e,
+                            dummyTask,
+                            effectivePageIndex > 0 && currentPage ? { page: currentPage } : undefined
+                          );
                         }
                       } else {
                         togglePlay();
