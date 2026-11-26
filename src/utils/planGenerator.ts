@@ -2,7 +2,7 @@ import { addDays, format, startOfDay, getDay, isAfter, isSameDay, differenceInCa
 import { DailyAmount, Task, TaskType, QuranPlan, ProgressLog, ReviewTrack } from '../types';
 import { getSplitPartsForPage, formatVerseDescForTitle } from './pageSplitter';
 import { QURAN_QUARTERS } from './quranQuarters';
-import { getPageVerseDescription, getVerseRangeForPage, formatVerseDescription, getPageVerseSubset, PageSection, SURAH_METADATAList, parseVerseRangesFromArabicText, parseJuzsFromText, getVerseRangesForJuzs } from './quranPageMapping';
+import { getPageVerseDescription, getVerseRangeForPage, formatVerseDescription, getPageVerseSubset, getVerseSubsetFromRanges, getVerseRangesForQuarter, PageSection, SURAH_METADATAList, parseVerseRangesFromArabicText, parseJuzsFromText, getVerseRangesForJuzs } from './quranPageMapping';
 
 export const parsePlanDate = (dateStr: string | Date | undefined): Date => {
   if (!dateStr) return startOfDay(new Date());
@@ -120,18 +120,25 @@ const formatDetailedPages = (pages: number[], fractionMode?: 'half' | 'quarter',
   if (fractionMode && currentPos !== undefined) {
     const page = uniquePages[0];
     let section: 'first_half' | 'second_half' | 'first_quarter' | 'second_quarter' | 'third_quarter' | 'fourth_quarter';
+    let sectionWord = "";
     
     if (fractionMode === 'half') {
-      section = (currentPos % 1 === 0) ? "first_half" : "second_half";
+      const isFirst = Math.abs(currentPos % 1) < 0.001;
+      section = isFirst ? "first_half" : "second_half";
+      sectionWord = isFirst ? "النصف الأول" : "النصف الثاني";
     } else { // quarter
-      const rem = currentPos % 1;
-      if (rem === 0.25) section = 'second_quarter';
-      else if (rem === 0.5) section = 'third_quarter';
-      else if (rem === 0.75) section = 'fourth_quarter';
-      else section = 'first_quarter';
+      const rem = Math.round((currentPos % 1) * 4) / 4;
+      if (rem === 0.25) { section = 'second_quarter'; sectionWord = "الربع الثاني"; }
+      else if (rem === 0.5) { section = 'third_quarter'; sectionWord = "الربع الثالث"; }
+      else if (rem === 0.75) { section = 'fourth_quarter'; sectionWord = "الربع الرابع"; }
+      else { section = 'first_quarter'; sectionWord = "الربع الأول"; }
     }
-    
-    return `ص ${page} (${getAdjustedPageVerseDescription(page, plan, uniquePages, section)})`;
+
+    const adjRanges = getAdjustedVerseRangeForPage(page, plan, uniquePages);
+    const totalVerses = adjRanges.reduce((sum, r) => sum + (r.end - r.start + 1), 0);
+    const needsSectionWord = (fractionMode === 'quarter' && totalVerses < 4) || (fractionMode === 'half' && totalVerses < 2);
+    const desc = getAdjustedPageVerseDescription(page, plan, uniquePages, section);
+    return needsSectionWord ? `ص ${page} ${sectionWord} (${desc})` : `ص ${page} (${desc})`;
   }
 
   const segments: number[][] = [];
@@ -158,12 +165,16 @@ const formatDetailedPages = (pages: number[], fractionMode?: 'half' | 'quarter',
     if (isCumulative && merged.length > 0) {
       const first = merged[0];
       const last = merged[merged.length - 1];
-      const firstSurah = first.surah.startsWith("سورة") ? first.surah.replace("سورة ", "") : first.surah;
-      const lastSurah = last.surah.startsWith("سورة") ? last.surah.replace("سورة ", "") : last.surah;
-      if (first.surah === last.surah && first.start === last.start && first.end === last.end) {
-        formattedRanges = `${firstSurah}: الآية ${first.start} إلى ${first.end}`;
+      const firstSurah = first.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
+      const lastSurah = last.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
+      if (firstSurah === lastSurah) {
+        if (first.start === last.end) {
+          formattedRanges = `سورة ${firstSurah} الآية ${first.start}`;
+        } else {
+          formattedRanges = `سورة ${firstSurah} من الآية ${first.start} إلى الآية ${last.end}`;
+        }
       } else {
-        formattedRanges = `من ${firstSurah}: الآية ${first.start} إلى ${lastSurah}: الآية ${last.end}`;
+        formattedRanges = `من سورة ${firstSurah} الآية ${first.start} إلى سورة ${lastSurah} الآية ${last.end}`;
       }
     } else {
       formattedRanges = formatVerseDescription(merged);
@@ -176,7 +187,7 @@ const formatDetailedPages = (pages: number[], fractionMode?: 'half' | 'quarter',
       return `ص ${minPage} (${formattedRanges})`;
     }
     return `ص ${minPage}-${maxPage} (${formattedRanges})`;
-  }).join('، و ');
+  }).join('، و');
 };
 
 const formatPages = (pages: number[]) => {
@@ -221,7 +232,7 @@ function parseUnit(u: { title: string; pages: number[] }): UnitParsed {
   } else if (u.title.includes("النصف 2")) {
     type = 'half';
     index = 2;
-  } else if (u.title.includes("ص ") && u.pages.length === 1) {
+  } else if (/^ص\s+\d+/.test(u.title.trim()) && u.pages.length === 1) {
     type = 'full';
     index = 1;
   }
@@ -343,15 +354,13 @@ export function formatSurahUnitsTitle(unitsToFormat: { title: string; pages: num
         if (indices.length >= 2) {
           const minIdx = Math.min(...indices);
           const maxIdx = Math.max(...indices);
-          const firstIdx = indices[0];
-          const lastIdx = indices[indices.length - 1];
-          if (firstIdx > lastIdx) {
-            parts.push(`من سورة ${SURAH_METADATAList[maxIdx].name} إلى سورة ${SURAH_METADATAList[minIdx].name}`);
-          } else {
-            parts.push(`من سورة ${SURAH_METADATAList[minIdx].name} إلى سورة ${SURAH_METADATAList[maxIdx].name}`);
-          }
+          const startMeta = SURAH_METADATAList[minIdx];
+          const endMeta = SURAH_METADATAList[maxIdx];
+          parts.push(`من سورة ${startMeta.name} الآية 1 إلى سورة ${endMeta.name} الآية ${endMeta.endVerse}`);
         } else {
-          parts.push(`من سورة ${merged[i].surah} إلى سورة ${merged[j - 1].surah}`);
+          const firstR = merged[i];
+          const lastR = merged[j - 1];
+          parts.push(`من سورة ${firstR.surah} الآية ${firstR.start} إلى سورة ${lastR.surah} الآية ${lastR.end}`);
         }
         i = j;
         continue;
@@ -369,27 +378,48 @@ export function formatUnitsTitle(unitsToFormat: { title: string; pages: number[]
   if (unitsToFormat.some(u => u.isSurahUnit)) {
     return formatSurahUnitsTitle(unitsToFormat);
   }
+
+  // Handle Quarter-Hizb units cleanly without dropping Hizb labels
+  const allQuarterHizb = unitsToFormat.every(u => u.title.trim().startsWith("الحزب "));
+  if (allQuarterHizb) {
+    if (unitsToFormat.length === 1) {
+      return unitsToFormat[0].title;
+    }
+    const allVerses = unitsToFormat.flatMap(u => getVerseRangesForUnit(u));
+    const verseRangeText = formatArabicVerseRange(allVerses);
+    const extractHizbPrefix = (t: string) => {
+      const m = t.match(/^(الحزب\s+\d+\s*\([^)]+\))/);
+      return m ? m[1] : t;
+    };
+    const firstLabel = extractHizbPrefix(unitsToFormat[0].title);
+    const lastLabel = extractHizbPrefix(unitsToFormat[unitsToFormat.length - 1].title);
+    return verseRangeText ? `من ${firstLabel} إلى ${lastLabel} (${verseRangeText})` : `${firstLabel} إلى ${lastLabel}`;
+  }
   
   const parsed = unitsToFormat.map(u => parseUnit(u));
   const allPages = [...new Set(unitsToFormat.flatMap(u => u.pages))].sort((a, b) => a - b);
   const validParsed = parsed.filter(p => p.page > 0);
-  
-  // Check if any page has 2 or fewer verses (e.g. page 282)
-  const hasFewVerses = allPages.some(p => {
-    const ranges = getVerseRangeForPage(p);
-    let total = 0;
-    ranges.forEach(r => {
-      total += (r.end - r.start + 1);
-    });
-    return total <= 2;
-  });
 
   let allQuarters = validParsed.length > 0 && validParsed.every(p => p.type === 'quarter');
   let allHalves = validParsed.length > 0 && validParsed.every(p => p.type === 'half');
   let allFullPages = validParsed.length > 0 && validParsed.every(p => p.type === 'full');
 
-  // If there are sufficient verses, omit Quarter/Half descriptions and treat as full pages
-  if (!hasFewVerses && (allQuarters || allHalves)) {
+  // Keep explicit Quarter/Half labels whenever a page has fewer verses than its split count
+  // (e.g. p.48 with 1 verse for halves/quarters, or 3-verse pages like p.106 for quarters)
+  const hasFewVersesForSplit = allPages.some(p => {
+    const ranges = getVerseRangeForPage(p);
+    let total = 0;
+    ranges.forEach(r => {
+      total += (r.end - r.start + 1);
+    });
+    if (allQuarters) return total < 4;
+    if (allHalves) return total < 2;
+    return total <= 2;
+  });
+
+  // If every page has enough distinct verses for each quarter/half, omit the quarter/half label
+  // and let the exact page + Surah/Ayah range speak clearly
+  if (!hasFewVersesForSplit && (allQuarters || allHalves)) {
     allQuarters = false;
     allHalves = false;
     allFullPages = true;
@@ -413,7 +443,9 @@ export function formatUnitsTitle(unitsToFormat: { title: string; pages: number[]
       const startQ = idxs[0];
       const endQ = idxs[idxs.length - 1];
       
-      if (startQ === endQ) {
+      if (startQ === 1 && endQ === 4) {
+        sectionDesc = `ص ${minPage}`;
+      } else if (startQ === endQ) {
         sectionDesc = `ص ${minPage} ${quarterWords[startQ]}`;
       } else {
         sectionDesc = `ص ${minPage} ${quarterWords[startQ]} إلى ${quarterWords[endQ]}`;
@@ -440,7 +472,9 @@ export function formatUnitsTitle(unitsToFormat: { title: string; pages: number[]
       const startH = idxs[0];
       const endH = idxs[idxs.length - 1];
       
-      if (startH === endH) {
+      if (startH === 1 && endH === 2) {
+        sectionDesc = `ص ${minPage}`;
+      } else if (startH === endH) {
         sectionDesc = `ص ${minPage} ${halfWords[startH]}`;
       } else {
         sectionDesc = `ص ${minPage} ${halfWords[startH]} إلى ${halfWords[endH]}`;
@@ -456,7 +490,7 @@ export function formatUnitsTitle(unitsToFormat: { title: string; pages: number[]
       
       sectionDesc = `من ص ${minPage}${startLabel} إلى ص ${maxPage}${endLabel}`;
     }
-  } else if (allFullPages) {
+  } else if (allFullPages || allPages.length > 0) {
     if (minPage === maxPage) {
       sectionDesc = `ص ${minPage}`;
     } else {
@@ -596,75 +630,58 @@ export function getAdjustedVerseRangeForPage(page: number, plan?: QuranPlan, con
   return originalRanges;
 }
 
-export function getAdjustedPageVerseDescription(page: number, plan?: QuranPlan, contextPages?: number[], section?: PageSection): string {
+export function getAdjustedPageVerseSubset(page: number, plan?: QuranPlan, contextPages?: number[], section?: PageSection): VerseRange[] {
   const adjustedRanges = getAdjustedVerseRangeForPage(page, plan, contextPages);
-  const subset = getPageVerseSubset(page, section);
-  const intersected: VerseRange[] = [];
-  subset.forEach(sub => {
-    adjustedRanges.forEach(adj => {
-      if (sub.surah === adj.surah) {
-        const start = Math.max(sub.start, adj.start);
-        const end = Math.min(sub.end, adj.end);
-        if (start <= end) {
-          intersected.push({ surah: sub.surah, start, end });
-        }
-      }
-    });
-  });
-  
-  if (intersected.length === 0) return "نهاية الصفحة";
-  return formatVerseDescription(intersected);
+  return getVerseSubsetFromRanges(adjustedRanges, section);
+}
+
+export function getAdjustedPageVerseDescription(page: number, plan?: QuranPlan, contextPages?: number[], section?: PageSection): string {
+  const subset = getAdjustedPageVerseSubset(page, plan, contextPages, section);
+  if (subset.length === 0) return "";
+  return formatVerseDescription(subset);
 }
 
 export function getPageUnits(p: number, pagesPerDay: number, plan?: QuranPlan): MemorizationUnit[] {
+  const makeSpecialUnit = (title: string, pageNum: number, weight: number, verseRanges: VerseRange[]): MemorizationUnit => ({
+    title,
+    pages: [pageNum],
+    weight,
+    verseRanges,
+  });
+
   if (p === 1) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة الفاتحة (الآيات 1-3)", pages: [1], weight: 0.25 },
-        { title: "سورة الفاتحة (الآيات 4-7)", pages: [1], weight: 0.25 }
+        makeSpecialUnit("ص 1 (سورة الفاتحة من الآية 1 إلى الآية 3)", 1, 0.25, [{ surah: "الفاتحة", start: 1, end: 3 }]),
+        makeSpecialUnit("ص 1 (سورة الفاتحة من الآية 4 إلى الآية 7)", 1, 0.25, [{ surah: "الفاتحة", start: 4, end: 7 }]),
       ];
     }
-    return [{ title: "ص 1 (الفاتحة)", pages: [1], weight: 0.5 }];
+    return [makeSpecialUnit("ص 1 (سورة الفاتحة من الآية 1 إلى الآية 7)", 1, 0.5, [{ surah: "الفاتحة", start: 1, end: 7 }])];
   }
 
   if (p === 2) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "ص 2 (النصف 1)", pages: [2], weight: 0.25 },
-        { title: "ص 2 (النصف 2)", pages: [2], weight: 0.25 }
+        makeSpecialUnit("ص 2 (النصف 1 - سورة البقرة من الآية 1 إلى الآية 2)", 2, 0.25, [{ surah: "البقرة", start: 1, end: 2 }]),
+        makeSpecialUnit("ص 2 (النصف 2 - سورة البقرة من الآية 3 إلى الآية 5)", 2, 0.25, [{ surah: "البقرة", start: 3, end: 5 }]),
       ];
     }
-    return [{ title: "ص 2 (بداية البقرة)", pages: [2], weight: 0.5 }];
+    return [makeSpecialUnit("ص 2 (سورة البقرة من الآية 1 إلى الآية 5)", 2, 0.5, [{ surah: "البقرة", start: 1, end: 5 }])];
   }
 
+  // Exact Madinah Mushaf Juz 30 multi-surah / short-surah page divisions matching quran_pages.json
   if (p === 587) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة الانفطار (الآيات 1-10)", pages: [587], weight: 0.25 },
-        { title: "سورة الانفطار (الآيات 11-19)", pages: [587], weight: 0.25 },
-        { title: "سورة المطففين (الآيات 1-3)", pages: [587], weight: 0.25 },
-        { title: "سورة المطففين (الآيات 4-6)", pages: [587], weight: 0.25 }
+        makeSpecialUnit("ص 587 (سورة الانفطار من الآية 1 إلى الآية 10)", 587, 0.25, [{ surah: "الانفطار", start: 1, end: 10 }]),
+        makeSpecialUnit("ص 587 (سورة الانفطار من الآية 11 إلى الآية 19)", 587, 0.25, [{ surah: "الانفطار", start: 11, end: 19 }]),
+        makeSpecialUnit("ص 587 (سورة المطففين من الآية 1 إلى الآية 3)", 587, 0.25, [{ surah: "المطففين", start: 1, end: 3 }]),
+        makeSpecialUnit("ص 587 (سورة المطففين من الآية 4 إلى الآية 6)", 587, 0.25, [{ surah: "المطففين", start: 4, end: 6 }]),
       ];
-    } else {
+    } else if (pagesPerDay === 0.5) {
       return [
-        { title: "سورة الانفطار كاملة (الآيات 1-19)", pages: [587], weight: 0.5 },
-        { title: "سورة المطففين (الآيات 1-6)", pages: [587], weight: 0.5 }
-      ];
-    }
-  }
-
-  if (p === 590) {
-    if (pagesPerDay === 0.25) {
-      return [
-        { title: "سورة الانشقاق (الآيات 10-18)", pages: [590], weight: 0.25 },
-        { title: "سورة الانشقاق (الآيات 19-25)", pages: [590], weight: 0.25 },
-        { title: "سورة البروج (الآيات 1-10)", pages: [590], weight: 0.25 },
-        { title: "سورة البروج (الآيات 11-22)", pages: [590], weight: 0.25 }
-      ];
-    } else {
-      return [
-        { title: "سورة الانشقاق (الآيات 10-25)", pages: [590], weight: 0.5 },
-        { title: "سورة البروج كاملة (الآيات 1-22)", pages: [590], weight: 0.5 }
+        makeSpecialUnit("ص 587 (سورة الانفطار من الآية 1 إلى الآية 19)", 587, 0.5, [{ surah: "الانفطار", start: 1, end: 19 }]),
+        makeSpecialUnit("ص 587 (سورة المطففين من الآية 1 إلى الآية 6)", 587, 0.5, [{ surah: "المطففين", start: 1, end: 6 }]),
       ];
     }
   }
@@ -672,15 +689,15 @@ export function getPageUnits(p: number, pagesPerDay: number, plan?: QuranPlan): 
   if (p === 591) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة الطارق (الآيات 1-8)", pages: [591], weight: 0.25 },
-        { title: "سورة الطارق (الآيات 9-17)", pages: [591], weight: 0.25 },
-        { title: "سورة الأعلى (الآيات 1-8)", pages: [591], weight: 0.25 },
-        { title: "سورة الأعلى (الآيات 9-15)", pages: [591], weight: 0.25 }
+        makeSpecialUnit("ص 591 (سورة الطارق من الآية 1 إلى الآية 8)", 591, 0.25, [{ surah: "الطارق", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 591 (سورة الطارق من الآية 9 إلى الآية 17)", 591, 0.25, [{ surah: "الطارق", start: 9, end: 17 }]),
+        makeSpecialUnit("ص 591 (سورة الأعلى من الآية 1 إلى الآية 8)", 591, 0.25, [{ surah: "الأعلى", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 591 (سورة الأعلى من الآية 9 إلى الآية 15)", 591, 0.25, [{ surah: "الأعلى", start: 9, end: 15 }]),
       ];
-    } else {
+    } else if (pagesPerDay === 0.5) {
       return [
-        { title: "سورة الطارق كاملة (الآيات 1-17)", pages: [591], weight: 0.5 },
-        { title: "سورة الأعلى (الآيات 1-15)", pages: [591], weight: 0.5 }
+        makeSpecialUnit("ص 591 (سورة الطارق من الآية 1 إلى الآية 17)", 591, 0.5, [{ surah: "الطارق", start: 1, end: 17 }]),
+        makeSpecialUnit("ص 591 (سورة الأعلى من الآية 1 إلى الآية 15)", 591, 0.5, [{ surah: "الأعلى", start: 1, end: 15 }]),
       ];
     }
   }
@@ -688,31 +705,37 @@ export function getPageUnits(p: number, pagesPerDay: number, plan?: QuranPlan): 
   if (p === 592) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة الأعلى (الآيات 16-19)", pages: [592], weight: 0.25 },
-        { title: "سورة الغاشية (الآيات 1-13)", pages: [592], weight: 0.25 },
-        { title: "سورة الغاشية (الآيات 14-26)", pages: [592], weight: 0.25 },
-        { title: "سورة الفجر (الآيات 1-13)", pages: [592], weight: 0.25 }
+        makeSpecialUnit("ص 592 (سورة الأعلى من الآية 16 إلى الآية 19)", 592, 0.25, [{ surah: "الأعلى", start: 16, end: 19 }]),
+        makeSpecialUnit("ص 592 (سورة الغاشية من الآية 1 إلى الآية 8)", 592, 0.25, [{ surah: "الغاشية", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 592 (سورة الغاشية من الآية 9 إلى الآية 17)", 592, 0.25, [{ surah: "الغاشية", start: 9, end: 17 }]),
+        makeSpecialUnit("ص 592 (سورة الغاشية من الآية 18 إلى الآية 26)", 592, 0.25, [{ surah: "الغاشية", start: 18, end: 26 }]),
       ];
-    } else {
+    } else if (pagesPerDay === 0.5) {
       return [
-        { title: "سورة الأعلى (الآيات 16-19) وسورة الغاشية (الآيات 1-13)", pages: [592], weight: 0.5 },
-        { title: "سورة الغاشية (الآيات 14-26) وسورة الفجر (الآيات 1-13)", pages: [592], weight: 0.5 }
+        makeSpecialUnit("ص 592 (من سورة الأعلى الآية 16 إلى سورة الغاشية الآية 11)", 592, 0.5, [
+          { surah: "الأعلى", start: 16, end: 19 },
+          { surah: "الغاشية", start: 1, end: 11 },
+        ]),
+        makeSpecialUnit("ص 592 (سورة الغاشية من الآية 12 إلى الآية 26)", 592, 0.5, [{ surah: "الغاشية", start: 12, end: 26 }]),
       ];
     }
   }
 
-  if (p === 593) {
+  if (p === 594) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة الفجر (الآيات 14-22)", pages: [593], weight: 0.25 },
-        { title: "سورة الفجر (الآيات 23-30)", pages: [593], weight: 0.25 },
-        { title: "سورة البلد (الآيات 1-10)", pages: [593], weight: 0.25 },
-        { title: "سورة البلد (الآيات 11-20)", pages: [593], weight: 0.25 }
+        makeSpecialUnit("ص 594 (سورة الفجر من الآية 24 إلى الآية 30)", 594, 0.25, [{ surah: "الفجر", start: 24, end: 30 }]),
+        makeSpecialUnit("ص 594 (سورة البلد من الآية 1 إلى الآية 7)", 594, 0.25, [{ surah: "البلد", start: 1, end: 7 }]),
+        makeSpecialUnit("ص 594 (سورة البلد من الآية 8 إلى الآية 14)", 594, 0.25, [{ surah: "البلد", start: 8, end: 14 }]),
+        makeSpecialUnit("ص 594 (سورة البلد من الآية 15 إلى الآية 20)", 594, 0.25, [{ surah: "البلد", start: 15, end: 20 }]),
       ];
-    } else {
+    } else if (pagesPerDay === 0.5) {
       return [
-        { title: "سورة الفجر (الآيات 14-30)", pages: [593], weight: 0.5 },
-        { title: "سورة البلد كاملة (الآيات 1-20)", pages: [593], weight: 0.5 }
+        makeSpecialUnit("ص 594 (من سورة الفجر الآية 24 إلى سورة البلد الآية 7)", 594, 0.5, [
+          { surah: "الفجر", start: 24, end: 30 },
+          { surah: "البلد", start: 1, end: 7 },
+        ]),
+        makeSpecialUnit("ص 594 (سورة البلد من الآية 8 إلى الآية 20)", 594, 0.5, [{ surah: "البلد", start: 8, end: 20 }]),
       ];
     }
   }
@@ -720,112 +743,119 @@ export function getPageUnits(p: number, pagesPerDay: number, plan?: QuranPlan): 
   if (p === 595) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة الشمس (الآيات 1-8)", pages: [595], weight: 0.25 },
-        { title: "سورة الشمس (الآيات 9-15)", pages: [595], weight: 0.25 },
-        { title: "سورة الليل (الآيات 1-7)", pages: [595], weight: 0.25 },
-        { title: "سورة الليل (الآيات 8-14)", pages: [595], weight: 0.25 }
+        makeSpecialUnit("ص 595 (سورة الشمس من الآية 1 إلى الآية 8)", 595, 0.25, [{ surah: "الشمس", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 595 (سورة الشمس من الآية 9 إلى الآية 15)", 595, 0.25, [{ surah: "الشمس", start: 9, end: 15 }]),
+        makeSpecialUnit("ص 595 (سورة الليل من الآية 1 إلى الآية 7)", 595, 0.25, [{ surah: "الليل", start: 1, end: 7 }]),
+        makeSpecialUnit("ص 595 (سورة الليل من الآية 8 إلى الآية 14)", 595, 0.25, [{ surah: "الليل", start: 8, end: 14 }]),
       ];
-    } else {
+    } else if (pagesPerDay === 0.5) {
       return [
-        { title: "سورة الشمس كاملة (الآيات 1-15)", pages: [595], weight: 0.5 },
-        { title: "سورة الليل (الآيات 1-14)", pages: [595], weight: 0.5 }
+        makeSpecialUnit("ص 595 (سورة الشمس من الآية 1 إلى الآية 15)", 595, 0.5, [{ surah: "الشمس", start: 1, end: 15 }]),
+        makeSpecialUnit("ص 595 (سورة الليل من الآية 1 إلى الآية 14)", 595, 0.5, [{ surah: "الليل", start: 1, end: 14 }]),
       ];
     }
   }
 
   if (p === 596) {
     return [
-      { title: "سورة الليل (الآيات 15-21)", pages: [596], weight: 0.25 },
-      { title: "سورة الضحى كاملة (الآيات 1-11)", pages: [596], weight: 0.25 },
-      { title: "سورة الشرح كاملة (الآيات 1-8)", pages: [596], weight: 0.25 }
+      makeSpecialUnit("ص 596 (سورة الليل من الآية 15 إلى الآية 21)", 596, 0.25, [{ surah: "الليل", start: 15, end: 21 }]),
+      makeSpecialUnit("ص 596 (سورة الضحى من الآية 1 إلى الآية 11)", 596, 0.25, [{ surah: "الضحى", start: 1, end: 11 }]),
+      makeSpecialUnit("ص 596 (سورة الشرح من الآية 1 إلى الآية 8)", 596, 0.25, [{ surah: "الشرح", start: 1, end: 8 }]),
     ];
   }
 
   if (p === 597) {
     if (pagesPerDay === 0.25) {
       return [
-        { title: "سورة التين كاملة (الآيات 1-8)", pages: [597], weight: 0.25 },
-        { title: "سورة العلق (الآيات 1-8)", pages: [597], weight: 0.25 },
-        { title: "سورة العلق (الآيات 9-19)", pages: [597], weight: 0.25 }
+        makeSpecialUnit("ص 597 (سورة التين من الآية 1 إلى الآية 8)", 597, 0.25, [{ surah: "التين", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 597 (سورة العلق من الآية 1 إلى الآية 8)", 597, 0.25, [{ surah: "العلق", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 597 (سورة العلق من الآية 9 إلى الآية 19)", 597, 0.25, [{ surah: "العلق", start: 9, end: 19 }]),
       ];
     } else {
       return [
-        { title: "سورة التين كاملة (الآيات 1-8)", pages: [597], weight: 0.25 },
-        { title: "سورة العلق كاملة (الآيات 1-19)", pages: [597], weight: 0.5 }
+        makeSpecialUnit("ص 597 (سورة التين من الآية 1 إلى الآية 8)", 597, 0.25, [{ surah: "التين", start: 1, end: 8 }]),
+        makeSpecialUnit("ص 597 (سورة العلق من الآية 1 إلى الآية 19)", 597, 0.5, [{ surah: "العلق", start: 1, end: 19 }]),
       ];
     }
   }
 
   if (p === 598) {
     return [
-      { title: "سورة القدر كاملة (الآيات 1-5)", pages: [598], weight: 0.25 },
-      { title: "سورة البينة (الآيات 1-5)", pages: [598], weight: 0.25 }
+      makeSpecialUnit("ص 598 (سورة القدر من الآية 1 إلى الآية 5)", 598, 0.25, [{ surah: "القدر", start: 1, end: 5 }]),
+      makeSpecialUnit("ص 598 (سورة البينة من الآية 1 إلى الآية 7)", 598, 0.25, [{ surah: "البينة", start: 1, end: 7 }]),
     ];
   }
 
   if (p === 599) {
     return [
-      { title: "سورة البينة (الآيات 6-8)", pages: [599], weight: 0.25 },
-      { title: "سورة الزلزلة كاملة (الآيات 1-8)", pages: [599], weight: 0.25 },
-      { title: "سورة العاديات (الآيات 1-6)", pages: [599], weight: 0.25 }
+      makeSpecialUnit("ص 599 (سورة البينة الآية 8)", 599, 0.25, [{ surah: "البينة", start: 8, end: 8 }]),
+      makeSpecialUnit("ص 599 (سورة الزلزلة من الآية 1 إلى الآية 8)", 599, 0.25, [{ surah: "الزلزلة", start: 1, end: 8 }]),
+      makeSpecialUnit("ص 599 (سورة العاديات من الآية 1 إلى الآية 9)", 599, 0.25, [{ surah: "العاديات", start: 1, end: 9 }]),
     ];
   }
 
   if (p === 600) {
     return [
-      { title: "سورة العاديات (الآيات 7-11)", pages: [600], weight: 0.25 },
-      { title: "سورة القارعة كاملة (الآيات 1-11)", pages: [600], weight: 0.25 },
-      { title: "سورة التكاثر كاملة (الآيات 1-8)", pages: [600], weight: 0.25 }
+      makeSpecialUnit("ص 600 (سورة العاديات من الآية 10 إلى الآية 11)", 600, 0.25, [{ surah: "العاديات", start: 10, end: 11 }]),
+      makeSpecialUnit("ص 600 (سورة القارعة من الآية 1 إلى الآية 11)", 600, 0.25, [{ surah: "القارعة", start: 1, end: 11 }]),
+      makeSpecialUnit("ص 600 (سورة التكاثر من الآية 1 إلى الآية 8)", 600, 0.25, [{ surah: "التكاثر", start: 1, end: 8 }]),
     ];
   }
 
   if (p === 601) {
     return [
-      { title: "سورة العصر كاملة (الآيات 1-3)", pages: [601], weight: 0.25 },
-      { title: "سورة الهمزة كاملة (الآيات 1-9)", pages: [601], weight: 0.25 },
-      { title: "سورة الفيل كاملة (الآيات 1-5)", pages: [601], weight: 0.25 }
+      makeSpecialUnit("ص 601 (سورة العصر من الآية 1 إلى الآية 3)", 601, 0.25, [{ surah: "العصر", start: 1, end: 3 }]),
+      makeSpecialUnit("ص 601 (سورة الهمزة من الآية 1 إلى الآية 9)", 601, 0.25, [{ surah: "الهمزة", start: 1, end: 9 }]),
+      makeSpecialUnit("ص 601 (سورة الفيل من الآية 1 إلى الآية 5)", 601, 0.25, [{ surah: "الفيل", start: 1, end: 5 }]),
     ];
   }
 
   if (p === 602) {
     return [
-      { title: "سورة قريش كاملة (الآيات 1-4)", pages: [602], weight: 0.25 },
-      { title: "سورة الماعون كاملة (الآيات 1-7)", pages: [602], weight: 0.25 },
-      { title: "سورة الكوثر كاملة (الآيات 1-3)", pages: [602], weight: 0.25 }
+      makeSpecialUnit("ص 602 (سورة قريش من الآية 1 إلى الآية 4)", 602, 0.25, [{ surah: "قريش", start: 1, end: 4 }]),
+      makeSpecialUnit("ص 602 (سورة الماعون من الآية 1 إلى الآية 7)", 602, 0.25, [{ surah: "الماعون", start: 1, end: 7 }]),
+      makeSpecialUnit("ص 602 (سورة الكوثر من الآية 1 إلى الآية 3)", 602, 0.25, [{ surah: "الكوثر", start: 1, end: 3 }]),
     ];
   }
 
   if (p === 603) {
     return [
-      { title: "سورة الكافرون كاملة (الآيات 1-6)", pages: [603], weight: 0.25 },
-      { title: "سورة النصر كاملة (الآيات 1-3)", pages: [603], weight: 0.25 },
-      { title: "سورة المسد كاملة (الآيات 1-5)", pages: [603], weight: 0.25 }
+      makeSpecialUnit("ص 603 (سورة الكافرون من الآية 1 إلى الآية 6)", 603, 0.25, [{ surah: "الكافرون", start: 1, end: 6 }]),
+      makeSpecialUnit("ص 603 (سورة النصر من الآية 1 إلى الآية 3)", 603, 0.25, [{ surah: "النصر", start: 1, end: 3 }]),
+      makeSpecialUnit("ص 603 (سورة المسد من الآية 1 إلى الآية 5)", 603, 0.25, [{ surah: "المسد", start: 1, end: 5 }]),
     ];
   }
 
   if (p === 604) {
     return [
-      { title: "سورة الإخلاص كاملة (الآيات 1-4)", pages: [604], weight: 0.25 },
-      { title: "سورة الفلق كاملة (الآيات 1-5)", pages: [604], weight: 0.25 },
-      { title: "سورة الناس كاملة (الآيات 1-6)", pages: [604], weight: 0.25 }
+      makeSpecialUnit("ص 604 (سورة الإخلاص من الآية 1 إلى الآية 4)", 604, 0.25, [{ surah: "الإخلاص", start: 1, end: 4 }]),
+      makeSpecialUnit("ص 604 (سورة الفلق من الآية 1 إلى الآية 5)", 604, 0.25, [{ surah: "الفلق", start: 1, end: 5 }]),
+      makeSpecialUnit("ص 604 (سورة الناس من الآية 1 إلى الآية 6)", 604, 0.25, [{ surah: "الناس", start: 1, end: 6 }]),
     ];
   }
 
   if (pagesPerDay === 0.5) {
+    const h1 = getAdjustedPageVerseSubset(p, plan, [p], 'first_half');
+    const h2 = getAdjustedPageVerseSubset(p, plan, [p], 'second_half');
     return [
-      { title: `ص ${p} (النصف 1: ${getAdjustedPageVerseDescription(p, plan, [p], 'first_half')})`, pages: [p], weight: 0.5 },
-      { title: `ص ${p} (النصف 2: ${getAdjustedPageVerseDescription(p, plan, [p], 'second_half')})`, pages: [p], weight: 0.5 }
+      { title: `ص ${p} (النصف 1 - ${formatVerseDescription(h1)})`, pages: [p], weight: 0.5, verseRanges: h1 },
+      { title: `ص ${p} (النصف 2 - ${formatVerseDescription(h2)})`, pages: [p], weight: 0.5, verseRanges: h2 }
     ];
   } else if (pagesPerDay === 0.25) {
+    const q1 = getAdjustedPageVerseSubset(p, plan, [p], 'first_quarter');
+    const q2 = getAdjustedPageVerseSubset(p, plan, [p], 'second_quarter');
+    const q3 = getAdjustedPageVerseSubset(p, plan, [p], 'third_quarter');
+    const q4 = getAdjustedPageVerseSubset(p, plan, [p], 'fourth_quarter');
     return [
-      { title: `ص ${p} (الربع 1: ${getAdjustedPageVerseDescription(p, plan, [p], 'first_quarter')})`, pages: [p], weight: 0.25 },
-      { title: `ص ${p} (الربع 2: ${getAdjustedPageVerseDescription(p, plan, [p], 'second_quarter')})`, pages: [p], weight: 0.25 },
-      { title: `ص ${p} (الربع 3: ${getAdjustedPageVerseDescription(p, plan, [p], 'third_quarter')})`, pages: [p], weight: 0.25 },
-      { title: `ص ${p} (الربع 4: ${getAdjustedPageVerseDescription(p, plan, [p], 'fourth_quarter')})`, pages: [p], weight: 0.25 }
+      { title: `ص ${p} (الربع 1 - ${formatVerseDescription(q1)})`, pages: [p], weight: 0.25, verseRanges: q1 },
+      { title: `ص ${p} (الربع 2 - ${formatVerseDescription(q2)})`, pages: [p], weight: 0.25, verseRanges: q2 },
+      { title: `ص ${p} (الربع 3 - ${formatVerseDescription(q3)})`, pages: [p], weight: 0.25, verseRanges: q3 },
+      { title: `ص ${p} (الربع 4 - ${formatVerseDescription(q4)})`, pages: [p], weight: 0.25, verseRanges: q4 }
     ];
   } else {
+    const full = getAdjustedPageVerseSubset(p, plan, [p], 'full');
     return [
-      { title: `ص ${p} (${getAdjustedPageVerseDescription(p, plan, [p])})`, pages: [p], weight: 1.0 }
+      { title: `ص ${p} (${formatVerseDescription(full)})`, pages: [p], weight: 1.0, verseRanges: full }
     ];
   }
 }
@@ -971,13 +1001,13 @@ export function getSevenCastlesJuzSurahUnits(juzNum: number, isDescending: boole
         // الأسبوع 5: سورتا الانشقاق والبروج (ص 589-590) — كل سورة في يومين
         [
           makePart("سورة الانشقاق (الآيات 1-15)", [589], [{ surah: "الانشقاق", start: 1, end: 15 }]),
-          makePart("سورة الانشقاق (الآيات 16-25)", [589, 590], [{ surah: "الانشقاق", start: 16, end: 25 }]),
+          makePart("سورة الانشقاق (الآيات 16-25)", [589], [{ surah: "الانشقاق", start: 16, end: 25 }]),
           makePart("سورة البروج (الآيات 1-11)", [590], [{ surah: "البروج", start: 1, end: 11 }]),
           makePart("سورة البروج (الآيات 12-22)", [590], [{ surah: "البروج", start: 12, end: 22 }]),
         ],
         // الأسبوع 6: سور الطارق والأعلى والغاشية والفجر (ص 591-594)
         [
-          makePart("سورة الطارق كاملة وسورة الأعلى كاملة", [591, 592], [
+          makePart("من سورة الطارق الآية 1 إلى سورة الأعلى الآية 19", [591, 592], [
             { surah: "الطارق", start: 1, end: 17 },
             { surah: "الأعلى", start: 1, end: 19 },
           ]),
@@ -990,48 +1020,48 @@ export function getSevenCastlesJuzSurahUnits(juzNum: number, isDescending: boole
           makePart("سورة البلد كاملة (الآيات 1-20)", [594], [{ surah: "البلد", start: 1, end: 20 }]),
           makePart("سورة الشمس كاملة (الآيات 1-15)", [595], [{ surah: "الشمس", start: 1, end: 15 }]),
           makePart("سورة الليل كاملة (الآيات 1-21)", [595, 596], [{ surah: "الليل", start: 1, end: 21 }]),
-          makePart("سورة الضحى كاملة وسورة الشرح كاملة", [596], [
+          makePart("من سورة الضحى الآية 1 إلى سورة الشرح الآية 8", [596], [
             { surah: "الضحى", start: 1, end: 11 },
             { surah: "الشرح", start: 1, end: 8 },
           ]),
         ],
         // الأسبوع 8: من سورة التين إلى سورة التكاثر (ص 597-600) — سورتان في كل يوم حفظ
         [
-          makePart("سورة التين كاملة وسورة العلق كاملة", [597, 598], [
+          makePart("من سورة التين الآية 1 إلى سورة العلق الآية 19", [597], [
             { surah: "التين", start: 1, end: 8 },
             { surah: "العلق", start: 1, end: 19 },
           ]),
-          makePart("سورة القدر كاملة وسورة البينة كاملة", [598, 599], [
+          makePart("من سورة القدر الآية 1 إلى سورة البينة الآية 8", [598, 599], [
             { surah: "القدر", start: 1, end: 5 },
             { surah: "البينة", start: 1, end: 8 },
           ]),
-          makePart("سورة الزلزلة كاملة وسورة العاديات كاملة", [599, 600], [
+          makePart("من سورة الزلزلة الآية 1 إلى سورة العاديات الآية 11", [599, 600], [
             { surah: "الزلزلة", start: 1, end: 8 },
             { surah: "العاديات", start: 1, end: 11 },
           ]),
-          makePart("سورة القارعة كاملة وسورة التكاثر كاملة", [600], [
+          makePart("من سورة القارعة الآية 1 إلى سورة التكاثر الآية 8", [600], [
             { surah: "القارعة", start: 1, end: 11 },
             { surah: "التكاثر", start: 1, end: 8 },
           ]),
         ],
         // الأسبوع 9: آخر 4 صفحات من سورة العصر إلى سورة الناس (ص 601-604) — صفحة كاملة (3 سور) في كل يوم حفظ
         [
-          makePart("من سورة العصر إلى سورة الفيل (ص 601)", [601], [
+          makePart("ص 601 (من سورة العصر الآية 1 إلى سورة الفيل الآية 5)", [601], [
             { surah: "العصر", start: 1, end: 3 },
             { surah: "الهمزة", start: 1, end: 9 },
             { surah: "الفيل", start: 1, end: 5 },
           ]),
-          makePart("من سورة قريش إلى سورة الكوثر (ص 602)", [602], [
+          makePart("ص 602 (من سورة قريش الآية 1 إلى سورة الكوثر الآية 3)", [602], [
             { surah: "قريش", start: 1, end: 4 },
             { surah: "الماعون", start: 1, end: 7 },
             { surah: "الكوثر", start: 1, end: 3 },
           ]),
-          makePart("من سورة الكافرون إلى سورة المسد (ص 603)", [603], [
+          makePart("ص 603 (من سورة الكافرون الآية 1 إلى سورة المسد الآية 5)", [603], [
             { surah: "الكافرون", start: 1, end: 6 },
             { surah: "النصر", start: 1, end: 3 },
             { surah: "المسد", start: 1, end: 5 },
           ]),
-          makePart("من سورة الإخلاص إلى سورة الناس (ص 604)", [604], [
+          makePart("ص 604 (من سورة الإخلاص الآية 1 إلى سورة الناس الآية 6)", [604], [
             { surah: "الإخلاص", start: 1, end: 4 },
             { surah: "الفلق", start: 1, end: 5 },
             { surah: "الناس", start: 1, end: 6 },
@@ -1044,22 +1074,22 @@ export function getSevenCastlesJuzSurahUnits(juzNum: number, isDescending: boole
       const weeksDescending: MemorizationUnit[][] = [
         // الأسبوع 1: آخر 4 صفحات من سورة الناس إلى سورة العصر (ص 604-601) — صفحة كاملة (3 سور) في كل يوم حفظ
         [
-          makePart("من سورة الإخلاص إلى سورة الناس (ص 604)", [604], [
+          makePart("ص 604 (من سورة الإخلاص الآية 1 إلى سورة الناس الآية 6)", [604], [
             { surah: "الإخلاص", start: 1, end: 4 },
             { surah: "الفلق", start: 1, end: 5 },
             { surah: "الناس", start: 1, end: 6 },
           ]),
-          makePart("من سورة الكافرون إلى سورة المسد (ص 603)", [603], [
+          makePart("ص 603 (من سورة الكافرون الآية 1 إلى سورة المسد الآية 5)", [603], [
             { surah: "الكافرون", start: 1, end: 6 },
             { surah: "النصر", start: 1, end: 3 },
             { surah: "المسد", start: 1, end: 5 },
           ]),
-          makePart("من سورة قريش إلى سورة الكوثر (ص 602)", [602], [
+          makePart("ص 602 (من سورة قريش الآية 1 إلى سورة الكوثر الآية 3)", [602], [
             { surah: "قريش", start: 1, end: 4 },
             { surah: "الماعون", start: 1, end: 7 },
             { surah: "الكوثر", start: 1, end: 3 },
           ]),
-          makePart("من سورة العصر إلى سورة الفيل (ص 601)", [601], [
+          makePart("ص 601 (من سورة العصر الآية 1 إلى سورة الفيل الآية 5)", [601], [
             { surah: "العصر", start: 1, end: 3 },
             { surah: "الهمزة", start: 1, end: 9 },
             { surah: "الفيل", start: 1, end: 5 },
@@ -1067,26 +1097,26 @@ export function getSevenCastlesJuzSurahUnits(juzNum: number, isDescending: boole
         ],
         // الأسبوع 2: من سورة التكاثر إلى سورة التين (ص 600-597) — سورتان في كل يوم حفظ
         [
-          makePart("سورة القارعة كاملة وسورة التكاثر كاملة", [600], [
+          makePart("من سورة القارعة الآية 1 إلى سورة التكاثر الآية 8", [600], [
             { surah: "القارعة", start: 1, end: 11 },
             { surah: "التكاثر", start: 1, end: 8 },
           ]),
-          makePart("سورة الزلزلة كاملة وسورة العاديات كاملة", [599, 600], [
+          makePart("من سورة الزلزلة الآية 1 إلى سورة العاديات الآية 11", [599, 600], [
             { surah: "الزلزلة", start: 1, end: 8 },
             { surah: "العاديات", start: 1, end: 11 },
           ]),
-          makePart("سورة القدر كاملة وسورة البينة كاملة", [598, 599], [
+          makePart("من سورة القدر الآية 1 إلى سورة البينة الآية 8", [598, 599], [
             { surah: "القدر", start: 1, end: 5 },
             { surah: "البينة", start: 1, end: 8 },
           ]),
-          makePart("سورة التين كاملة وسورة العلق كاملة", [597, 598], [
+          makePart("من سورة التين الآية 1 إلى سورة العلق الآية 19", [597], [
             { surah: "التين", start: 1, end: 8 },
             { surah: "العلق", start: 1, end: 19 },
           ]),
         ],
         // الأسبوع 3: سور الشرح والضحى والليل والشمس والبلد (ص 596-594)
         [
-          makePart("سورة الضحى كاملة وسورة الشرح كاملة", [596], [
+          makePart("من سورة الضحى الآية 1 إلى سورة الشرح الآية 8", [596], [
             { surah: "الضحى", start: 1, end: 11 },
             { surah: "الشرح", start: 1, end: 8 },
           ]),
@@ -1099,7 +1129,7 @@ export function getSevenCastlesJuzSurahUnits(juzNum: number, isDescending: boole
           makePart("سورة الفجر (الآيات 1-16)", [593], [{ surah: "الفجر", start: 1, end: 16 }]),
           makePart("سورة الفجر (الآيات 17-30)", [593, 594], [{ surah: "الفجر", start: 17, end: 30 }]),
           makePart("سورة الغاشية كاملة (الآيات 1-26)", [592], [{ surah: "الغاشية", start: 1, end: 26 }]),
-          makePart("سورة الطارق كاملة وسورة الأعلى كاملة", [591, 592], [
+          makePart("من سورة الطارق الآية 1 إلى سورة الأعلى الآية 19", [591, 592], [
             { surah: "الطارق", start: 1, end: 17 },
             { surah: "الأعلى", start: 1, end: 19 },
           ]),
@@ -1109,7 +1139,7 @@ export function getSevenCastlesJuzSurahUnits(juzNum: number, isDescending: boole
           makePart("سورة البروج (الآيات 1-11)", [590], [{ surah: "البروج", start: 1, end: 11 }]),
           makePart("سورة البروج (الآيات 12-22)", [590], [{ surah: "البروج", start: 12, end: 22 }]),
           makePart("سورة الانشقاق (الآيات 1-15)", [589], [{ surah: "الانشقاق", start: 1, end: 15 }]),
-          makePart("سورة الانشقاق (الآيات 16-25)", [589, 590], [{ surah: "الانشقاق", start: 16, end: 25 }]),
+          makePart("سورة الانشقاق (الآيات 16-25)", [589], [{ surah: "الانشقاق", start: 16, end: 25 }]),
         ],
         // الأسبوع 6: سورتا المطففين والانفطار (ص 589-587) — كل سورة في يومين
         [
@@ -1276,35 +1306,14 @@ export function getMemorizationUnits(pagesToMemorize: number[], pagesPerDay: num
         if (quarterInHizb === 3) quarterLabel = "نصف الحزب";
         if (quarterInHizb === 4) quarterLabel = "ثلاثة أرباع الحزب";
         
-        const nextQ = QURAN_QUARTERS[q.number];
-        let endSurahName = "";
-        let endAyah = 0;
-        
-        if (nextQ) {
-            if (nextQ.ayah > 1) {
-                endSurahName = nextQ.surahName;
-                endAyah = nextQ.ayah - 1;
-            } else {
-                const prevSurahIndex = nextQ.surahNum - 2;
-                if (prevSurahIndex >= 0 && prevSurahIndex < SURAH_METADATAList.length) {
-                    endSurahName = "سورة " + SURAH_METADATAList[prevSurahIndex].name;
-                    endAyah = SURAH_METADATAList[prevSurahIndex].endVerse;
-                } else {
-                    endSurahName = q.surahName;
-                    endAyah = q.ayah;
-                }
-            }
-        } else {
-            endSurahName = "سورة الناس";
-            endAyah = 6;
-        }
-
-        const patternPart = `${q.surahName}: الآية ${q.ayah} إلى ${endSurahName}: الآية ${endAyah}`;
+        const qRanges = getVerseRangesForQuarter(q.number);
+        const patternPart = formatVerseDescription(qRanges);
         const title = `الحزب ${hizbNum} (${quarterLabel}) (${patternPart})`;
         
         allUnits.push({
           title,
           pages: overlappingPages,
+          verseRanges: qRanges,
           weight: 2.5
         });
       }
@@ -1331,22 +1340,26 @@ export function getMemorizationUnits(pagesToMemorize: number[], pagesPerDay: num
     
     if (isSharedJuzStart) {
        const nextP = pagesToMemorize[i+1];
-       const nextUnits = getPageUnits(nextP, pagesPerDay);
+       const nextUnits = getPageUnits(nextP, pagesPerDay, plan);
        
        if (nextUnits.length > 0) {
+           const sharedPageRanges = getAdjustedVerseRangeForPage(p, plan, [p, nextP]);
+           const combinedFirstRanges = [...sharedPageRanges, ...(nextUnits[0].verseRanges || getVerseRangesForUnit(nextUnits[0]))];
            nextUnits[0].pages = [p, nextP];
-           // Append Juz info without removing the quarter/half info
-           nextUnits[0].title = nextUnits[0].title.replace(`ص ${nextP}`, `ص ${p}-${nextP}`) + ` من الجزء ${juzNum}`;
+           nextUnits[0].verseRanges = combinedFirstRanges;
+           nextUnits[0].title = `ص ${p}-${nextP} (${formatVerseDescription(combinedFirstRanges)}) من الجزء ${juzNum}`;
        }
        allUnits.push(...nextUnits);
        i += 2;
     } else {
-       allUnits.push(...getPageUnits(p, pagesPerDay));
+       allUnits.push(...getPageUnits(p, pagesPerDay, plan));
        i++;
     }
   }
   allUnits.forEach(u => {
-    u.verseRanges = getVerseRangesForUnit(u);
+    if (!u.verseRanges || u.verseRanges.length === 0) {
+      u.verseRanges = getVerseRangesForUnit(u);
+    }
   });
   return allUnits;
 }
@@ -1404,12 +1417,12 @@ const generateReviewTaskForTrack = (
     }
 
     if (allPagesToReview.length > 0) {
-      if (!plan.includeFixation && daysElapsed * reviewPageAmount >= allPagesToReview.length) {
-        return null; // track ends when review finishes
-      }
-      const startIdx = (daysElapsed * reviewPageAmount) % allPagesToReview.length;
-      for (let i = 0; i < reviewPageAmount && i < allPagesToReview.length; i++) {
-        reviewPagesToAssign.push(allPagesToReview[(startIdx + i) % allPagesToReview.length]);
+      const trackCycleDays = Math.max(1, Math.ceil(allPagesToReview.length / reviewPageAmount));
+      const trackDay = ((daysElapsed % trackCycleDays) + trackCycleDays) % trackCycleDays;
+      const startIdx = trackDay * reviewPageAmount;
+      const endIdx = Math.min(startIdx + reviewPageAmount, allPagesToReview.length);
+      for (let i = startIdx; i < endIdx; i++) {
+        reviewPagesToAssign.push(allPagesToReview[i]);
       }
     }
 
@@ -1446,26 +1459,26 @@ const generateReviewTaskForTrack = (
 
       const totalIncludedJuzs = includedJuzs.length;
       if (totalIncludedJuzs > 0) {
-        if (!plan.includeFixation && plan.continuousReview === false && daysElapsed * reviewJuzAmount >= totalIncludedJuzs) {
-          return null; // track ends when review finishes only if continuousReview is explicitly false
-        }
-        const startJuzIdx = (daysElapsed * reviewJuzAmount) % totalIncludedJuzs;
-        for (let i = 0; i < reviewJuzAmount && i < totalIncludedJuzs; i++) {
-          juzList.push(includedJuzs[(startJuzIdx + i) % totalIncludedJuzs]);
+        const trackCycleDays = Math.max(1, Math.ceil(totalIncludedJuzs / reviewJuzAmount));
+        const trackDay = ((daysElapsed % trackCycleDays) + trackCycleDays) % trackCycleDays;
+        const startJuzIdx = trackDay * reviewJuzAmount;
+        const endJuzIdx = Math.min(startJuzIdx + reviewJuzAmount, totalIncludedJuzs);
+        for (let i = startJuzIdx; i < endJuzIdx; i++) {
+          juzList.push(includedJuzs[i]);
         }
       }
     } else {
-      if (!plan.includeFixation && plan.continuousReview === false && daysElapsed * reviewJuzAmount >= 30) {
-        return null; // track ends when review finishes only if continuousReview is explicitly false
-      }
       const startJ = track.startJuz || 1;
       const fullJuzList: number[] = [];
       for (let i = 0; i < 30; i++) {
         fullJuzList.push(((startJ - 1 + i) % 30) + 1);
       }
-      const startJuzIdx = (daysElapsed * reviewJuzAmount) % 30; // 0-29
-      for (let i = 0; i < reviewJuzAmount; i++) {
-        juzList.push(fullJuzList[(startJuzIdx + i) % 30]);
+      const trackCycleDays = Math.max(1, Math.ceil(30 / reviewJuzAmount));
+      const trackDay = ((daysElapsed % trackCycleDays) + trackCycleDays) % trackCycleDays;
+      const startJuzIdx = trackDay * reviewJuzAmount;
+      const endJuzIdx = Math.min(startJuzIdx + reviewJuzAmount, 30);
+      for (let i = startJuzIdx; i < endJuzIdx; i++) {
+        juzList.push(fullJuzList[i]);
       }
     }
 
@@ -1517,9 +1530,11 @@ const generateReviewTaskForTrack = (
         
         const first = juzRanges[0];
         const last = juzRanges[juzRanges.length - 1];
-        const firstSurah = first.surah.replace("سورة ", "");
-        const lastSurah = last.surah.replace("سورة ", "");
-        const verseDesc = `${firstSurah}: الآية ${first.start} إلى ${lastSurah}: الآية ${last.end}`;
+        const firstSurah = first.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
+        const lastSurah = last.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
+        const verseDesc = firstSurah === lastSurah
+          ? (first.start === last.end ? `سورة ${firstSurah} الآية ${first.start}` : `سورة ${firstSurah} من الآية ${first.start} إلى الآية ${last.end}`)
+          : `من سورة ${firstSurah} الآية ${first.start} إلى سورة ${lastSurah} الآية ${last.end}`;
         
         reviewTitle += ` (${pageStr} (${verseDesc}))`;
       } else {
@@ -1684,13 +1699,130 @@ export const getFamiBiShawqTasksForDate = (date: Date, plan: QuranPlan): Task[] 
   // مراجعة القسيم مرة واحدة بدون تكرار يومي
   return [{
     id: `fami-rev-${dateStr}`,
-    title: `مراجعة حزب [${portion.letter}] (${portion.name}): من ${portion.startSurah} إلى ${portion.endSurah} (ص ${portion.startPage}-${portion.endPage})`,
+    title: `مراجعة حزب [${portion.letter}] (${portion.name}): من سورة ${portion.startSurah} الآية ${portion.startAyah} إلى سورة ${portion.endSurah} الآية ${portion.endAyah} (ص ${portion.startPage}-${portion.endPage})`,
     type: TaskType.REVIEW,
     completed: false,
     targetCount: 1,
     currentCount: 0,
     pages: pages,
   }];
+};
+
+/**
+ * Returns the exact number of days in ONE complete cycle of any review plan
+ * (used for single-period PDF/booklet export and stats, while daily tasks repeat indefinitely).
+ */
+export const getReviewPlanCycleDays = (plan: QuranPlan): number => {
+  if (plan.isFamiBiShawq) return 7;
+
+  const getQuartersPerDay = (t: string) => {
+    switch (t) {
+      case 'juz': return 8;
+      case 'hizb': return 4;
+      case 'half_hizb': return 2;
+      case 'quarter_hizb': return 1;
+      default: return 0;
+    }
+  };
+
+  const isSpecific = !!(plan.isSpecificReview && plan.reviewPages && plan.reviewPages.length > 0);
+  const reviewPages = isSpecific ? plan.reviewPages! : [];
+  const isSpecificFix = !!(plan.isSpecificFixation && plan.fixationPages && plan.fixationPages.length > 0);
+  const baseFixationPages = isSpecificFix ? plan.fixationPages! : (isSpecific ? reviewPages : []);
+  const useSpecificFixationLogic = isSpecificFix || isSpecific;
+  const includeFixation = plan.includeFixation !== false;
+
+  let fixationCycleDays = 0;
+  if (includeFixation) {
+    const type = plan.fixationAmountType || 'hizb';
+    const quartersPerDay = getQuartersPerDay(type);
+    if (quartersPerDay > 0) {
+      if (useSpecificFixationLogic) {
+        const minFixPage = baseFixationPages.length > 0 ? Math.min(...baseFixationPages) : 1;
+        let specificQuarters = QURAN_QUARTERS.filter(q => {
+          if (q.startPage < minFixPage) return false;
+          for (let p = q.startPage; p <= q.endPage; p++) {
+            if (baseFixationPages.includes(p)) return true;
+          }
+          return false;
+        });
+        const targetJuzs = isSpecificFix ? plan.selectedFixationJuzs : plan.selectedReviewJuzs;
+        if (targetJuzs && targetJuzs.length > 0) {
+          const allowedQ = getQuartersForJuzs(targetJuzs);
+          specificQuarters = specificQuarters.filter(q => allowedQ.includes(q.number));
+        }
+        if (specificQuarters.length > 0) {
+          fixationCycleDays = Math.ceil(specificQuarters.length / quartersPerDay);
+        }
+      } else {
+        fixationCycleDays = Math.ceil(240 / quartersPerDay);
+      }
+    } else {
+      const pagesPerDay = type === 'two_pages' ? 2 : 1;
+      const totalPages = useSpecificFixationLogic ? baseFixationPages.length : 603;
+      if (totalPages > 0) {
+        fixationCycleDays = Math.ceil(totalPages / pagesPerDay);
+      }
+    }
+  }
+
+  const tracksToUse: ReviewTrack[] = plan.reviewTracks && plan.reviewTracks.length > 0
+    ? plan.reviewTracks
+    : [{
+        id: 'main',
+        reviewRangeMode: plan.reviewRangeMode || 'full',
+        reviewStartPage: plan.reviewStartPage,
+        reviewEndPage: plan.reviewEndPage,
+        selectedReviewJuzs: plan.selectedReviewJuzs,
+        selectedReviewSurahs: plan.selectedReviewSurahs,
+        reviewPages: isSpecific ? reviewPages : undefined,
+        reviewAmountType: plan.reviewAmountType || 'juz',
+        reviewJuzAmount: plan.reviewJuzAmount,
+        reviewPageAmount: plan.reviewPageAmount,
+        startJuz: plan.startJuz,
+      }];
+
+  let maxTrackCycleDays = 0;
+  for (const track of tracksToUse) {
+    const trackSpecific = track.reviewRangeMode !== 'full';
+    const trackPages = track.reviewPages || [];
+    const reviewAmountType = track.reviewAmountType || 'juz';
+
+    if (reviewAmountType === 'pages') {
+      const totalPages = trackSpecific ? trackPages.length : 603;
+      const amount = track.reviewPageAmount || 20;
+      if (totalPages > 0) {
+        maxTrackCycleDays = Math.max(maxTrackCycleDays, Math.ceil(totalPages / amount));
+      }
+    } else {
+      const amount = track.reviewJuzAmount || 3;
+      let totalJuzs = 30;
+      if (trackSpecific) {
+        if (track.selectedReviewJuzs && track.selectedReviewJuzs.length > 0) {
+          totalJuzs = track.selectedReviewJuzs.length;
+        } else {
+          let count = 0;
+          for (let j = 1; j <= 30; j++) {
+            const range = JUZ_PAGES[j];
+            if (range) {
+              for (let p = range.start; p <= range.end; p++) {
+                if (trackPages.includes(p)) {
+                  count++;
+                  break;
+                }
+              }
+            }
+          }
+          totalJuzs = count;
+        }
+      }
+      if (totalJuzs > 0) {
+        maxTrackCycleDays = Math.max(maxTrackCycleDays, Math.ceil(totalJuzs / amount));
+      }
+    }
+  }
+
+  return Math.max(fixationCycleDays, maxTrackCycleDays, 1);
 };
 
 const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
@@ -1767,8 +1899,9 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
 
         const totalQuarters = specificQuarters.length;
         if (totalQuarters > 0) {
-          const startQIdx = daysElapsed * quartersPerDay;
-          if (startQIdx >= totalQuarters) return []; // Plan ends
+          const fixCycleDays = Math.max(1, Math.ceil(totalQuarters / quartersPerDay));
+          const fixDay = ((daysElapsed % fixCycleDays) + fixCycleDays) % fixCycleDays;
+          const startQIdx = fixDay * quartersPerDay;
           
           const endQIdx = Math.min(startQIdx + quartersPerDay, totalQuarters);
           const quartersToReview = specificQuarters.slice(startQIdx, endQIdx);
@@ -1812,8 +1945,9 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         }
 
         const totalQuarters = 240;
-        const startQIdx = daysElapsed * quartersPerDay;
-        if (startQIdx >= totalQuarters) return []; // Plan ends
+        const fixCycleDays = Math.max(1, Math.ceil(totalQuarters / quartersPerDay));
+        const fixDay = ((daysElapsed % fixCycleDays) + fixCycleDays) % fixCycleDays;
+        const startQIdx = fixDay * quartersPerDay;
         
         const endQIdx = Math.min(startQIdx + quartersPerDay, totalQuarters);
         const quartersToReview = fullOrderedQuarters.slice(startQIdx, endQIdx);
@@ -1863,12 +1997,15 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         }
 
         const totalPages = orderedBasePages.length;
-        const startIdx = daysElapsed * pagesPerDay;
-        if (startIdx >= totalPages) return [];
-        
-        const endIdx = Math.min(startIdx + pagesPerDay, totalPages);
-        for (let i = Math.floor(startIdx); i < Math.ceil(endIdx) && i < totalPages; i++) {
-          fixationPages.push(orderedBasePages[i]);
+        if (totalPages > 0) {
+          const fixCycleDays = Math.max(1, Math.ceil(totalPages / pagesPerDay));
+          const fixDay = ((daysElapsed % fixCycleDays) + fixCycleDays) % fixCycleDays;
+          const startIdx = fixDay * pagesPerDay;
+          
+          const endIdx = Math.min(startIdx + pagesPerDay, totalPages);
+          for (let i = Math.floor(startIdx); i < Math.ceil(endIdx) && i < totalPages; i++) {
+            fixationPages.push(orderedBasePages[i]);
+          }
         }
       } else {
         const startJ = plan.fixationStartJuz || 1;
@@ -1883,12 +2020,15 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         }
 
         const totalPagesForFixation = allFullFixationPages.length;
-        const startIdx = daysElapsed * pagesPerDay;
-        if (startIdx >= totalPagesForFixation) return [];
-        
-        const endIdx = Math.min(startIdx + pagesPerDay, totalPagesForFixation);
-        for (let i = Math.floor(startIdx); i < Math.ceil(endIdx) && i < totalPagesForFixation; i++) {
-          fixationPages.push(allFullFixationPages[i]);
+        if (totalPagesForFixation > 0) {
+          const fixCycleDays = Math.max(1, Math.ceil(totalPagesForFixation / pagesPerDay));
+          const fixDay = ((daysElapsed % fixCycleDays) + fixCycleDays) % fixCycleDays;
+          const startIdx = fixDay * pagesPerDay;
+          
+          const endIdx = Math.min(startIdx + pagesPerDay, totalPagesForFixation);
+          for (let i = Math.floor(startIdx); i < Math.ceil(endIdx) && i < totalPagesForFixation; i++) {
+            fixationPages.push(allFullFixationPages[i]);
+          }
         }
       }
     }
@@ -1964,7 +2104,9 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
       const maxPage = Math.max(...fixationPages);
       const pageStr = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage}-${maxPage}`;
       
-      const theologicalDesc = `${startSurah}: الآية ${startVerse} إلى ${endSurah}: الآية ${endVerse}`;
+      const theologicalDesc = startSurah === endSurah
+        ? (startVerse === endVerse ? `سورة ${startSurah} الآية ${startVerse}` : `سورة ${startSurah} من الآية ${startVerse} إلى الآية ${endVerse}`)
+        : `من سورة ${startSurah} الآية ${startVerse} إلى سورة ${endSurah} الآية ${endVerse}`;
         
       fixationDetailedText = `${pageStr} (${theologicalDesc})`;
     } else {
@@ -1996,7 +2138,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         if (plan.includeRecitation) {
           tasks.push({
             id: `rec-${format(targetDate, 'yyyyMMdd')}-p${page}`,
-            title: `تسميع التثبيت صفحة ${page}`,
+            title: `تسميع التثبيت ${pageText}`,
             type: TaskType.RECITATION,
             completed: false,
             targetCount: 1,
@@ -2007,7 +2149,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         if (plan.includeListening) {
           tasks.push({
             id: `lis-${format(targetDate, 'yyyyMMdd')}-p${page}`,
-            title: `استماع صفحة ${page}`,
+            title: `استماع ${pageText}`,
             type: TaskType.LISTENING,
             completed: false,
             targetCount: 1,
@@ -2334,10 +2476,10 @@ const getFlexibleTasksForDate = (date: Date, plan: QuranPlan, allLogs: ProgressL
         }
 
         // مراجعة التراكمي غيباً
-        if (pastWeeksPages.length > 0) {
+        if (pastWeeksUnits.length > 0) {
           tasks.push({
             id: `rev-cum-prev-${format(targetDate, 'yyyyMMdd')}`,
-            title: `مراجعة التراكمي غيباً (${formatDetailedPages(pastWeeksPages, undefined, undefined, true)})`,
+            title: `مراجعة التراكمي غيباً (${formatUnitsTitle(pastWeeksUnits)})`,
             type: TaskType.CUMULATIVE_REVIEW,
             completed: false,
             targetCount: 1,
@@ -2481,10 +2623,10 @@ const getFlexibleTasksForDate = (date: Date, plan: QuranPlan, allLogs: ProgressL
         }
 
         // مراجعة التراكمي غيباً
-        if (pastWeeksPages.length > 0) {
+        if (pastWeeksUnits.length > 0) {
           tasks.push({
             id: `rev-cum-prev-${format(targetDate, 'yyyyMMdd')}`,
-            title: `مراجعة التراكمي غيباً (${formatDetailedPages(pastWeeksPages, undefined, undefined, true)})`,
+            title: `مراجعة التراكمي غيباً (${formatUnitsTitle(pastWeeksUnits)})`,
             type: TaskType.CUMULATIVE_REVIEW,
             completed: false,
             targetCount: 1,
@@ -2690,6 +2832,7 @@ const getGlobalPresetMemorizationTasksForDate = (
   let todayPages: number[] = [];
   const memorizedPagesBeforeToday: number[] = [];
   const weekPagesThisWeek: number[] = [];
+  const weekUnitsThisWeek: MemorizationUnit[] = [];
 
   const targetDateStr = format(targetDate, 'yyyyMMdd');
 
@@ -2733,6 +2876,7 @@ const getGlobalPresetMemorizationTasksForDate = (
     const targetD = (targetRealD - (plan.firstDayOfWeek || 0) + 7) % 7;
     const weekStartCurrent = addDays(targetDate, -targetD);
     if (!isAfter(weekStartCurrent, currentLogDate)) {
+      dayUnitsToday.forEach(u => weekUnitsThisWeek.push(u));
       dayPagesToday.forEach(p => {
         if (!weekPagesThisWeek.includes(p)) weekPagesThisWeek.push(p);
       });
@@ -2743,6 +2887,7 @@ const getGlobalPresetMemorizationTasksForDate = (
 
   const tasks: Task[] = [];
   const detailedText = todayUnits.length > 0 ? formatUnitsTitle(todayUnits) : "";
+  const todayVr = todayUnits.flatMap(u => u.verseRanges || []);
   const realD = getDay(targetDate);
   const d = (realD - (plan.firstDayOfWeek || 0) + 7) % 7;
   const isWeekendReviewDay = d === 5 || d === 6;
@@ -2757,6 +2902,7 @@ const getGlobalPresetMemorizationTasksForDate = (
       targetCount: 1,
       currentCount: 0,
       pages: todayPages,
+      verseRanges: todayVr.length > 0 ? todayVr : undefined,
     });
 
     tasks.push({
@@ -2767,6 +2913,7 @@ const getGlobalPresetMemorizationTasksForDate = (
       targetCount: 1,
       currentCount: 0,
       pages: todayPages,
+      verseRanges: todayVr.length > 0 ? todayVr : undefined,
     });
 
     // 2. مهمة التثبيت (بعدد التكرارات المعتمد)
@@ -2779,20 +2926,26 @@ const getGlobalPresetMemorizationTasksForDate = (
       targetCount: reps,
       currentCount: 0,
       pages: todayPages,
+      verseRanges: todayVr.length > 0 ? todayVr : undefined,
     });
   } else if (isWeekendReviewDay) {
     // في عطلة نهاية الأسبوع: تثبيت ومراجعة مركزة لمحفوظ الأسبوع
     if (weekPagesThisWeek.length > 0) {
+      const weekDesc = weekUnitsThisWeek.length > 0
+        ? formatUnitsTitle(weekUnitsThisWeek)
+        : formatDetailedPages(weekPagesThisWeek, undefined, undefined, true);
+      const weekVr = weekUnitsThisWeek.flatMap(u => u.verseRanges || []);
       tasks.push({
         id: `gp-week-fix-${targetDateStr}`,
         title: d === 5
-          ? `تثبيت ومراجعة محفوظ الأسبوع (${weekPagesThisWeek.length} ص): ${formatDetailedPages(weekPagesThisWeek, undefined, undefined, true)}`
-          : `سرد وتسميع محفوظ الأسبوع (${weekPagesThisWeek.length} ص): ${formatDetailedPages(weekPagesThisWeek, undefined, undefined, true)}`,
+          ? `تثبيت ومراجعة محفوظ الأسبوع (${weekPagesThisWeek.length} ص): ${weekDesc}`
+          : `سرد وتسميع محفوظ الأسبوع (${weekPagesThisWeek.length} ص): ${weekDesc}`,
         type: TaskType.FIXATION,
         completed: false,
         targetCount: d === 5 ? 3 : 1,
         currentCount: 0,
         pages: weekPagesThisWeek,
+        verseRanges: weekVr.length > 0 ? weekVr : undefined,
       });
     }
   }
@@ -3106,10 +3259,10 @@ const getTasksForDateBaseNew = (date: Date, plan: QuranPlan, allLogs: ProgressLo
         }
 
         // مراجعة التراكمي غيباً
-        if (pastWeeksPages.length > 0) {
+        if (pastWeeksUnits.length > 0) {
           tasks.push({
             id: `rev-cum-prev-${format(targetDate, 'yyyyMMdd')}`,
-            title: `مراجعة التراكمي غيباً (${formatDetailedPages(pastWeeksPages, undefined, undefined, true)})`,
+            title: `مراجعة التراكمي غيباً (${formatUnitsTitle(pastWeeksUnits)})`,
             type: TaskType.CUMULATIVE_REVIEW,
             completed: false,
             targetCount: 1,
@@ -3253,10 +3406,10 @@ const getTasksForDateBaseNew = (date: Date, plan: QuranPlan, allLogs: ProgressLo
         }
 
         // مراجعة التراكمي غيباً
-        if (pastWeeksPages.length > 0) {
+        if (pastWeeksUnits.length > 0) {
           tasks.push({
             id: `rev-cum-prev-${format(targetDate, 'yyyyMMdd')}`,
-            title: `مراجعة التراكمي غيباً (${formatDetailedPages(pastWeeksPages, undefined, undefined, true)})`,
+            title: `مراجعة التراكمي غيباً (${formatUnitsTitle(pastWeeksUnits)})`,
             type: TaskType.CUMULATIVE_REVIEW,
             completed: false,
             targetCount: 1,
@@ -3771,9 +3924,10 @@ export const getOldMemorizedReviewTask = (date: Date, plan: QuranPlan): Task | T
         previousCumulativePages.forEach((page) => {
           const parts = getSplitPartsForPage(page);
           if (parts.length <= 1) {
+            const pageText = formatDetailedPages([page], undefined, undefined, false, plan.oldMemSurahs, plan);
             tasks.push({
               id: `old-rev-cum-${format(targetDate, 'yyyyMMdd')}-p${page}`,
-              title: `مراجعة ص ${page}`,
+              title: `مراجعة ${pageText}`,
               type: TaskType.CUMULATIVE_REVIEW,
               completed: false,
               targetCount: 1,
@@ -3873,11 +4027,13 @@ export const getOldMemorizedReviewTask = (date: Date, plan: QuranPlan): Task | T
       quarterUnits = [];
       for (let i = 0; i < allQuarters.length; i += quartersMultiplier) {
         const group = allQuarters.slice(i, i + quartersMultiplier);
-        const groupPages = group.flatMap(q => q.pages);
-        const groupTitle = group.length > 1 ? `${group[0].title} إلى ${group[group.length - 1].title}` : group[0].title;
+        const groupPages = [...new Set(group.flatMap(q => q.pages))];
+        const groupRanges = group.flatMap(q => q.verseRanges || getVerseRangesForUnit(q));
+        const groupTitle = formatUnitsTitle(group);
         quarterUnits.push({
             title: groupTitle,
             pages: groupPages,
+            verseRanges: groupRanges,
             weight: group.reduce((sum, item) => sum + (item.weight || 1), 0),
         });
       }
@@ -3937,9 +4093,10 @@ export const getOldMemorizedReviewTask = (date: Date, plan: QuranPlan): Task | T
     pagesToday.forEach((page) => {
       const parts = getSplitPartsForPage(page);
       if (parts.length <= 1) {
+        const pageText = formatDetailedPages([page], undefined, undefined, false, plan.oldMemSurahs, plan);
         tasks.push({
           id: `old-rev-${format(targetDate, 'yyyyMMdd')}-p${page}`,
-          title: `مراجعة ص ${page}`,
+          title: `مراجعة ${pageText}`,
           type: TaskType.REVIEW,
           completed: false,
           targetCount: 1,
@@ -4698,47 +4855,16 @@ export const getPlanStats = (plan: QuranPlan, allLogs: ProgressLog[]) => {
     if (daysElapsed < 0) daysElapsed = 0;
     assignedTasksUntilNow = (daysElapsed + 1) * tasksPerDay;
   } else if (plan.planType === 'review') {
-    const getFixationPagesCount = (type: string) => {
-      switch (type) {
-        case 'juz': return 20;
-        case 'hizb': return 10;
-        case 'half_hizb': return 5;
-        case 'quarter_hizb': return 2.5;
-        case 'two_pages': return 2;
-        case 'page': return 1;
-        default: return 10;
-      }
-    };
     const includeFixation = plan.includeFixation !== false;
-    let totalDays = 30;
-    if (includeFixation) {
-      const pagesPerDay = getFixationPagesCount(plan.fixationAmountType || 'hizb');
-      const isSpecificFix = !!(plan.isSpecificFixation && plan.fixationPages && plan.fixationPages.length > 0);
-      const isSpecificRev = !!(plan.isSpecificReview && plan.reviewPages && plan.reviewPages.length > 0);
-      const baseFixationPagesCount = isSpecificFix ? plan.fixationPages!.length : (isSpecificRev ? plan.reviewPages!.length : 603);
-      totalDays = Math.ceil(baseFixationPagesCount / pagesPerDay);
-    } else {
-      const reviewPagesCount = plan.isSpecificReview && plan.reviewPages && plan.reviewPages.length > 0 
-        ? plan.reviewPages.length 
-        : 603;
-      if (plan.reviewAmountType === 'pages') {
-        const reviewPageAmount = plan.reviewPageAmount || 20;
-        totalDays = Math.ceil(reviewPagesCount / reviewPageAmount);
-      } else {
-        const reviewJuzAmount = plan.reviewJuzAmount || 3;
-        const totalJuzs = plan.isSpecificReview && plan.reviewPages && plan.reviewPages.length > 0
-          ? Math.ceil(reviewPagesCount / 20)
-          : 30;
-        totalDays = Math.ceil(totalJuzs / reviewJuzAmount);
-      }
-    }
-    const tasksPerDay = (includeFixation ? 2 : 1) + adhkarTasks;
-    totalTasksCount = totalDays * tasksPerDay; 
+    const totalDays = getReviewPlanCycleDays(plan);
+    const tracksCount = plan.reviewTracks && plan.reviewTracks.length > 0 ? plan.reviewTracks.length : 1;
+    const tasksPerDay = (includeFixation ? 1 : 0) + tracksCount + adhkarTasks;
+    totalTasksCount = totalDays * tasksPerDay;
     
     let daysElapsed = differenceInCalendarDays(today, startDate);
     if (daysElapsed < 0) daysElapsed = 0;
     
-    assignedTasksUntilNow = Math.min(daysElapsed + 1, totalDays) * tasksPerDay;
+    assignedTasksUntilNow = (daysElapsed + 1) * tasksPerDay;
   } else {
     // Original Memorization Math (No slow simulation)
     const startPage = Number(plan.startPage);

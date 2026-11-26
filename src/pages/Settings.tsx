@@ -2,8 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../db/database";
 import { clearAllData, deletePlan } from "../db/dbSync";
 import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas";
-import { patchColorsForHtml2Canvas } from "../utils/html2canvasUtils";
+import { createPdfCaptureContainer, capturePageElementToJpeg } from "../utils/html2canvasUtils";
 import {
   Download,
   Trash2,
@@ -39,7 +38,7 @@ import {
 import { useState, useRef, useEffect } from "react";
 import { startOfDay, isAfter } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
-import { getTasksForDate, JUZ_PAGES, getSevenCastlesPortionsTable, getSevenCastlesDurationWeeks } from "../utils/planGenerator";
+import { getTasksForDate, JUZ_PAGES, getSevenCastlesPortionsTable, getSevenCastlesDurationWeeks, getReviewPlanCycleDays, parsePlanDate } from "../utils/planGenerator";
 import { SURAH_METADATAList } from "../utils/quranPageMapping";
 import { format, addDays, differenceInCalendarDays } from "date-fns";
 import { ar } from "date-fns/locale";
@@ -56,6 +55,7 @@ import {
   getBaseHijriYearMonth,
   getHijriMonthNameAr,
 } from "../utils/dateHelpers";
+import { cleanTaskGroupLabel, parsePdfCustomTask } from "../utils/taskLabelHelpers";
 
 const CASTLES_THEMES = [
   {
@@ -198,14 +198,16 @@ const createSevenCastlesTablePageElement = (
                     <!-- 6 Portions -->
                     ${castle.portions
                       .map((p) => {
+                        const descText = p.desc || `المقدار ${p.portionIndex + 1}`;
+                        const showPageBadge = p.pages.length > 0 && !descText.startsWith("ص ");
                         return `
-                        <td style="background: ${cIdx % 2 === 0 ? "#FFFFFF" : "#FAF9F5"}; border: 1px solid #D1D5DB; padding: 6px 4px; vertical-align: middle; text-align: center; height: 64px; box-sizing: border-box;">
+                        <td style="background: ${cIdx % 2 === 0 ? "#FFFFFF" : "#FAF9F5"}; border: 1px solid #D1D5DB; padding: 5px 4px; vertical-align: middle; text-align: center; min-height: 64px; box-sizing: border-box;">
                           <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%;">
-                            <span style="font-size: 11px; font-weight: 800; color: #1A2E1A; line-height: 1.3; text-align: center; word-break: break-word;">
-                              ${p.desc || `المقدار ${p.portionIndex + 1}`}
+                            <span style="font-size: 9.5px; font-weight: 800; color: #1A2E1A; line-height: 1.28; text-align: center; overflow-wrap: break-word; word-break: break-word;">
+                              ${descText}
                             </span>
-                            ${p.pages.length > 0 ? `
-                              <span style="font-size: 9px; font-weight: 800; color: ${theme.color}; margin-top: 2px; font-family: 'Cairo', sans-serif;">
+                            ${showPageBadge ? `
+                              <span style="font-size: 8.5px; font-weight: 800; color: ${theme.color}; margin-top: 2px; font-family: 'Cairo', sans-serif;">
                                 ص ${p.pages[0]}${p.pages.length > 1 ? ` - ${p.pages[p.pages.length - 1]}` : ""}
                               </span>
                             ` : ""}
@@ -278,14 +280,16 @@ const createSevenCastlesTablePageElement = (
                     <!-- 6 Portions -->
                     ${castle.portions
                       .map((p) => {
+                        const descText = p.desc || `المقدار ${p.portionIndex + 1}`;
+                        const showPageBadge = p.pages.length > 0 && !descText.startsWith("ص ");
                         return `
-                        <td style="background: ${cIdx % 2 === 0 ? "#FFFFFF" : "#FBFBFA"}; border: 1px solid #D1D5DB; padding: 7px 3px; vertical-align: middle; text-align: center; height: 92px; box-sizing: border-box;">
+                        <td style="background: ${cIdx % 2 === 0 ? "#FFFFFF" : "#FBFBFA"}; border: 1px solid #D1D5DB; padding: 6px 3px; vertical-align: middle; text-align: center; min-height: 92px; box-sizing: border-box;">
                           <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%;">
-                            <span style="font-size: 10px; font-weight: 800; color: #1A2E1A; line-height: 1.35; text-align: center; word-break: break-word;">
-                              ${p.desc || `المقدار ${p.portionIndex + 1}`}
+                            <span style="font-size: 9px; font-weight: 800; color: #1A2E1A; line-height: 1.3; text-align: center; overflow-wrap: break-word; word-break: break-word;">
+                              ${descText}
                             </span>
-                            ${p.pages.length > 0 ? `
-                              <span style="font-size: 8.5px; font-weight: 800; color: ${theme.color}; margin-top: 3px; font-family: 'Cairo', sans-serif;">
+                            ${showPageBadge ? `
+                              <span style="font-size: 8px; font-weight: 800; color: ${theme.color}; margin-top: 3px; font-family: 'Cairo', sans-serif;">
                                 ص ${p.pages[0]}${p.pages.length > 1 ? ` - ${p.pages[p.pages.length - 1]}` : ""}
                               </span>
                             ` : ""}
@@ -315,96 +319,6 @@ const createSevenCastlesTablePageElement = (
 
   return tableEl;
 };
-
-function parseCustomTask(
-  title: string,
-): { action: string; portion: string } | null {
-  const isOldReview =
-    title.includes("القديم") || title.includes("المحفوظ القديم");
-  const isCastleRev = title.includes("القلعة") || title.includes("قلعة");
-  const isCumulative =
-    title.includes("المقرر التراكمي") ||
-    title.includes("المراجعة العميقة") ||
-    title.includes("تراكمي");
-
-  if (isOldReview || isCastleRev || isCumulative) {
-    return null; // Keep as is
-  }
-
-  let action = "";
-  let portion = "";
-
-  // Check for colon first
-  if (title.includes(":")) {
-    const idx = title.indexOf(":");
-    const prefix = title.substring(0, idx).trim();
-    const remainder = title.substring(idx + 1).trim();
-
-    if (prefix.includes("استماع") || prefix.includes("سمع")) {
-      action = "🔲 استماع";
-      portion = remainder;
-    } else if (prefix.includes("حفظ")) {
-      action = "🔲 حفظ";
-      portion = remainder;
-    } else if (prefix.includes("تثبيت")) {
-      action = "🔲 تثبيت";
-      portion = remainder;
-    } else if (prefix.includes("تسميع")) {
-      action = "🔲 تسميع";
-      portion = remainder;
-    } else if (prefix.includes("مراجعة")) {
-      action = "🔲 مراجعة";
-      portion = remainder;
-    } else {
-      portion = remainder;
-      if (title.includes("استماع")) action = "🔲 استماع";
-      else if (title.includes("حفظ")) action = "🔲 حفظ";
-      else if (title.includes("تثبيت")) action = "🔲 تثبيت";
-      else if (title.includes("تسميع")) action = "🔲 تسميع";
-      else if (title.includes("مراجعة")) action = "🔲 مراجعة";
-      else return null;
-    }
-  } else {
-    // No colon
-    if (title.startsWith("استماع")) {
-      action = "🔲 استماع";
-      portion = title
-        .replace(/^استماع\s*(للقرآن|للجديد|المقدار الجديد|المقدار)?\s*/, "")
-        .trim();
-    } else if (title.startsWith("حفظ")) {
-      action = "🔲 حفظ";
-      portion = title
-        .replace(/^حفظ\s*(الجديد|المقدار الجديد|المقدار)?\s*/, "")
-        .trim();
-    } else if (title.startsWith("تثبيت")) {
-      action = "🔲 تثبيت";
-      portion = title
-        .replace(/^تثبيت\s*(المقدار الجديد|الجديد|المقدار)?\s*/, "")
-        .trim();
-    } else if (title.startsWith("تسميع")) {
-      action = "🔲 تسميع";
-      portion = title
-        .replace(/^تسميع\s*(للجديد|المقدار الجديد|المقدار)?\s*/, "")
-        .trim();
-    } else if (title.startsWith("مراجعة")) {
-      action = "🔲 مراجعة";
-      portion = title
-        .replace(
-          /^مراجعة\s*(محفوظ الأسبوع الحالي|محفوظ الأسبوع|المقدار الجديد|الجديد|المقدار)?\s*/,
-          "",
-        )
-        .trim();
-    } else {
-      return null;
-    }
-  }
-
-  // Clean common redundant prefixes
-  portion = portion.replace(/^صفحة\s+/, "ص ");
-  portion = portion.replace(/^من صفحة\s+/, "من ص ");
-
-  return { action, portion };
-}
 
 function getTaskColor(type: string): string {
   switch (type) {
@@ -474,13 +388,17 @@ export default function Settings() {
   const [bookletActiveTab, setBookletActiveTab] = useState<"settings" | "instructions">("settings");
   const [bookletLayoutPattern, setBookletLayoutPattern] = useState<"classic" | "castle">("classic");
 
-  const getBookletPageCount = () => {
-    if (!activePlan) return { original: 0, padded: 0, total: 0, sheets: 0 };
-    const fullData = generateFullPlan();
+  const chunkPlanDays = (fullData: any[]) => {
     const chunks: any[][] = [];
+    if (!activePlan) return chunks;
+    if (activePlan.isFamiBiShawq || activePlan.planType === "review") {
+      for (let i = 0; i < fullData.length; i += 7) {
+        chunks.push(fullData.slice(i, i + 7));
+      }
+      return chunks;
+    }
     let currentWeek: any[] = [];
     const endOfWeekDay = ((activePlan.firstDayOfWeek || 0) + 6) % 7;
-
     fullData.forEach((day: any) => {
       currentWeek.push(day);
       const dateObj = new Date(day.date);
@@ -492,6 +410,27 @@ export default function Settings() {
     if (currentWeek.length > 0) {
       chunks.push(currentWeek);
     }
+    return chunks;
+  };
+
+  const formatPlanDurationText = (totalDays: number, planWeeks: number, isReviewPlan: boolean): string => {
+    if (isReviewPlan) {
+      if (totalDays === 7) return "أسبوع واحد (7 أيام — دورة كاملة)";
+      if (totalDays === 1) return "يوم واحد (دورة كاملة)";
+      if (totalDays === 2) return "يومان (دورة كاملة)";
+      if (totalDays >= 3 && totalDays <= 10) return `${totalDays} أيام (دورة كاملة)`;
+      return `${totalDays} يوماً (دورة كاملة)`;
+    }
+    if (planWeeks === 1) return "أسبوع واحد";
+    if (planWeeks === 2) return "أسبوعان";
+    if (planWeeks >= 3 && planWeeks <= 10) return `${planWeeks} أسابيع`;
+    return `${planWeeks} أسبوعاً`;
+  };
+
+  const getBookletPageCount = () => {
+    if (!activePlan) return { original: 0, padded: 0, total: 0, sheets: 0 };
+    const fullData = generateFullPlan();
+    const chunks = chunkPlanDays(fullData);
     const original = 1 + chunks.length; // Cover + weeks
     const remainder = original % 4;
     const padded = remainder === 0 ? 0 : 4 - remainder;
@@ -608,26 +547,21 @@ export default function Settings() {
     if (!activePlan) return [];
 
     const planTasks = [];
-    let currentDate = new Date(activePlan.startDate);
+    let currentDate = parsePlanDate(activePlan.startDate);
     let iterations = 0;
     const maxSafety = 1000;
     let juzFinished = false;
 
-    if (activePlan.planType === "review") {
-      while (iterations < maxSafety) {
+    if (activePlan.isFamiBiShawq || activePlan.planType === "review") {
+      // Export exactly ONE complete cycle/period for all review plans (including Fami Bi-Shawq)
+      const singleCycleDays = getReviewPlanCycleDays(activePlan);
+      for (let day = 0; day < singleCycleDays; day++) {
         const tasks = getTasksForDate(currentDate, activePlan, []);
-
-        if (tasks.length === 0) {
-          break;
-        }
-
         planTasks.push({
           date: new Date(currentDate),
           tasks: tasks,
         });
-
         currentDate = addDays(currentDate, 1);
-        iterations++;
       }
     } else if (activePlan.isSevenCastles) {
       const totalSevenCastlesDays = getSevenCastlesDurationWeeks(activePlan) * 7;
@@ -809,58 +743,27 @@ export default function Settings() {
       return Math.min(Math.max(castleIdx, 0), 6);
     };
 
+    let tempContainer: HTMLDivElement | null = null;
     try {
       const fullData = generateFullPlan();
-      const chunks: any[][] = [];
-      let currentWeek: any[] = [];
-
-      const endOfWeekDay = ((activePlan.firstDayOfWeek || 0) + 6) % 7;
-
-      // Group by weeks ending on the day before firstDayOfWeek
-      fullData.forEach((day: any) => {
-        currentWeek.push(day);
-        if (day.date.getDay() === endOfWeekDay) {
-          chunks.push(currentWeek);
-          currentWeek = [];
-        }
-      });
-
-      if (currentWeek.length > 0) {
-        chunks.push(currentWeek);
+      const chunks = chunkPlanDays(fullData).filter((c) => c && c.length > 0);
+      if (fullData.length === 0 || chunks.length === 0) {
+        return;
       }
+
+      const targetWidth = isCastleTowerStyle ? 1123 : 794;
+      const targetHeight = isCastleTowerStyle ? 794 : 1123;
+      const pageBgColor = isCastleTowerStyle ? "#FFFDF9" : "#FDFBF7";
 
       const pdf = isCastleTowerStyle
         ? new jsPDF("l", "mm", "a4")
         : new jsPDF("p", "mm", "a4");
 
-      const tempContainer = document.createElement("div");
-      tempContainer.style.position = "fixed";
-      tempContainer.style.left = "0";
-      tempContainer.style.top = "0";
-      tempContainer.style.width = isCastleTowerStyle ? "1123px" : "794px";
-      tempContainer.style.height = "auto";
-      tempContainer.style.overflow = "visible";
-      tempContainer.style.zIndex = "-9999";
-      tempContainer.style.pointerEvents = "none";
-      tempContainer.dir = "rtl";
-      document.body.appendChild(tempContainer);
+      if (mode !== "print") {
+        tempContainer = createPdfCaptureContainer(targetWidth, targetHeight, pageBgColor);
+      }
 
-      // Add dynamic styles to force the Cairo font and normal letter-spacing for perfect Arabic rendering
-      const tempStyle = document.createElement("style");
-      tempStyle.textContent = `
-        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
-        * {
-          font-family: 'Cairo', sans-serif !important;
-          letter-spacing: normal !important;
-          word-spacing: normal !important;
-          -webkit-font-smoothing: antialiased !important;
-          -moz-osx-font-smoothing: grayscale !important;
-          text-rendering: optimizeLegibility !important;
-        }
-      `;
-      tempContainer.appendChild(tempStyle);
-
-      // Await all typography loading to guarantee connected Arabic letters inside canvas export
+      // Await typography loading once to guarantee connected Arabic letters inside canvas export
       try {
         if ("fonts" in document) {
           await document.fonts.ready;
@@ -869,7 +772,7 @@ export default function Settings() {
         console.warn("Failed waiting for page fonts to load", fontErr);
       }
 
-      // Concurrently create and mount all separate page containers onto the DOM first
+      // Build detached page elements first; capture mounts only ONE page at a time for speed & zero clipping
       const pageElements: HTMLDivElement[] = [];
 
       // --- CREATE COVER PAGE ---
@@ -896,8 +799,10 @@ export default function Settings() {
       let planTypeName = "خطة حفظ القرآن الكريم";
       if (activePlan.isSevenCastles) {
         planTypeName = "خطة القلاع السبع للتمكين";
+      } else if (activePlan.isFamiBiShawq) {
+        planTypeName = "خطة فمي بشوق (الختمة الأسبوعية)";
       } else if (activePlan.planType === "review") {
-        planTypeName = "خطة مراجعة وتثبيت";
+        planTypeName = activePlan.presetName || "خطة مراجعة وتثبيت";
       } else if (activePlan.planType === "juz") {
         planTypeName = "خطة حفظ الأجزاء";
       } else if (activePlan.planType === "flexible") {
@@ -930,13 +835,11 @@ export default function Settings() {
       }
 
       const planWeeks = chunks.length;
-      const formatWeeksArabic = (weeks: number): string => {
-        if (weeks === 1) return "أسبوع واحد";
-        if (weeks === 2) return "أسبوعان";
-        if (weeks >= 3 && weeks <= 10) return `${weeks} أسابيع`;
-        return `${weeks} أسبوعاً`;
-      };
-      const durationText = formatWeeksArabic(planWeeks);
+      const durationText = formatPlanDurationText(
+        fullData.length,
+        planWeeks,
+        Boolean(activePlan.isFamiBiShawq || activePlan.planType === "review"),
+      );
 
       const startDateStr = format(new Date(fullData[0].date), "yyyy/MM/dd");
       const endDateStr = format(new Date(fullData[fullData.length - 1].date), "yyyy/MM/dd");
@@ -1066,7 +969,6 @@ export default function Settings() {
         `;
       }
 
-      tempContainer.appendChild(coverEl);
       pageElements.push(coverEl);
 
       if (activePlan.isSevenCastles) {
@@ -1074,7 +976,6 @@ export default function Settings() {
           activePlan,
           isCastleTowerStyle
         );
-        tempContainer.appendChild(castlesTableEl);
         pageElements.push(castlesTableEl);
       }
 
@@ -1122,7 +1023,7 @@ export default function Settings() {
               </div>
 
               <!-- Columns Wrapper of 7 Days -->
-              <div style="display: flex; gap: 12px; justify-content: space-between; align-items: stretch; width: 100%; margin-top: 15px; flex-grow: 1; height: 580px; box-sizing: border-box;">
+              <div style="display: flex; gap: 12px; justify-content: space-between; align-items: stretch; width: 100%; margin-top: 15px; flex-grow: 1; min-height: 580px; box-sizing: border-box;">
                 ${chunk
                   .map((day) => {
                     const dayName = getArabicDayName(day.date);
@@ -1133,7 +1034,7 @@ export default function Settings() {
                     const dayCastleTheme = CASTLES_THEMES[dayCastleIdx];
 
                     return `
-                    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; position: relative; height: 100%; box-sizing: border-box;">
+                    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; position: relative; min-height: 100%; box-sizing: border-box;">
                       <!-- Triangle Tower Roof -->
                       <div style="width: 100%; height: 32px; position: relative; display: block; overflow: visible; margin-bottom: -1px; z-index: 2;">
                         <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width: 100%; height: 100%; display: block;">
@@ -1160,14 +1061,17 @@ export default function Settings() {
                               day.tasks.forEach((t: any) => {
                                 const title = t.title || "";
                                 const type = t.type || "";
+                                const tid = t.id ? String(t.id) : "";
 
                                 const isListening = title.includes("استماع");
                                 const isMemorization = title.includes("حفظ");
                                 const isFixation = title.includes("تثبيت");
                                 const isOldReview =
+                                  tid.startsWith("old-rev-") ||
                                   title.includes("المحفوظ القديم") ||
                                   title.includes("القديم");
                                 const isCastleRev =
+                                  tid.startsWith("sc-castle-rev-") ||
                                   getCastleIndexFromTaskTitle(title) !== null ||
                                   title.includes("القلعة");
                                 const isRecitation = title.includes("تسميع");
@@ -1230,92 +1134,7 @@ export default function Settings() {
                             `;
                             }
 
-                            // Group logic for New Memorization & Consolidation
-                            const isThreeGroup =
-                              d_week === 0 ||
-                              d_week === 1 ||
-                              d_week === 3 ||
-                              d_week === 4;
-                            const groupedSlots = isThreeGroup
-                              ? [slots[0], slots[1], slots[2]]
-                              : [slots[0], slots[1]];
-                            const hasGroupedTasks = groupedSlots.some(
-                              (t) => t !== null,
-                            );
-
-                            let groupedHTML = "";
-                            if (hasGroupedTasks) {
-                              let sharedPortion = "";
-                              groupedSlots.forEach((t) => {
-                                if (t && !sharedPortion) {
-                                  const parsed = parseCustomTask(t.title);
-                                  if (parsed) {
-                                    sharedPortion = parsed.portion;
-                                  }
-                                }
-                              });
-                              if (!sharedPortion) {
-                                const activeT = groupedSlots.find(
-                                  (t) => t !== null,
-                                );
-                                if (activeT) {
-                                  sharedPortion = activeT.title
-                                    .replace(
-                                      /^(استماع|حفظ|تثبيت|تسميع|مراجعة|تثبيت المقدار الجديد|حفظ جديد)[:\s]*/,
-                                      "",
-                                    )
-                                    .trim();
-                                }
-                              }
-
-                              const actionBars = groupedSlots
-                                .map((t) => {
-                                  if (!t) return "";
-                                  const isCastleRev =
-                                    getCastleIndexFromTaskTitle(t.title);
-                                  let taskColor = getTaskColor(t.type);
-                                  if (isCastleRev !== null) {
-                                    taskColor =
-                                      CASTLES_THEMES[isCastleRev].color;
-                                  }
-                                  const parsed = parseCustomTask(t.title);
-                                  const actionText = parsed
-                                    ? parsed.action
-                                    : t.title;
-
-                                  return `
-                                  <div style="padding: 3px 6px; border-radius: 5px; font-size: 8.8px; font-weight: bold; background: ${taskColor}12; border: 1.2px solid ${taskColor}25; color: ${taskColor}; text-align: right; line-height: 1.25; display: flex; align-items: center; justify-content: space-between; flex: 1; min-height: 20px; box-sizing: border-box;">
-                                    <span style="font-size: 8.8px; font-weight: 850; white-space: nowrap;">${actionText}</span>
-                                    ${t.targetCount > 1 ? `<span style="font-size: 7px; opacity: 0.85; font-family: 'Cairo', sans-serif;">تكرار: ${t.targetCount}x</span>` : ""}
-                                  </div>
-                                `;
-                                })
-                                .filter(Boolean)
-                                .join("");
-
-                              const flexCount = isThreeGroup ? 3 : 2;
-                              groupedHTML = `
-                                <div style="flex: ${flexCount}; padding: 5px; border-radius: 8px; border: 1.5px dashed ${dayCastleTheme.color}35; background: ${dayCastleTheme.color}04; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; box-sizing: border-box; overflow: visible;">
-                                   <!-- Shared Portion / Assigned Verses -->
-                                   <div style="font-size: 8.2px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${dayCastleTheme.color}25; padding: 2px 4px; border-radius: 4px; text-align: center; overflow-wrap: break-word; word-break: break-word; line-height: 1.2; font-family: 'Cairo', sans-serif; display: flex; align-items: center; justify-content: center; min-height: 24px;">
-                                     ${sharedPortion || "المقرر اليومي"}
-                                   </div>
-                                   <!-- Action Bars Container -->
-                                   <div style="display: flex; flex-direction: column; gap: 3.5px; flex-grow: 1; justify-content: flex-start;">
-                                     ${actionBars}
-                                   </div>
-                                </div>
-                              `;
-                            } else {
-                              const flexCount = isThreeGroup ? 3 : 2;
-                              groupedHTML = `<div style="flex: ${flexCount}; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`;
-                            }
-
-                            const emptySlot2HTML = !isThreeGroup
-                              ? `<div style="flex: 1; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`
-                              : "";
-
-                            // Helper helper to render slot 3 & slot 4
+                            // Helper to render a single task slot with intact Surah/Ayah portion
                             const renderSingleSlot = (t: any) => {
                               if (!t) {
                                 return `<div style="flex: 1; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`;
@@ -1329,19 +1148,19 @@ export default function Settings() {
                                 taskColor = CASTLES_THEMES[isCastleRev].color;
                               }
 
-                              const customParsed = parseCustomTask(t.title);
+                              const customParsed = parsePdfCustomTask(t.title, t.id);
                               if (customParsed) {
                                 return `
                                   <div style="flex: 1; padding: 4px 6px; border-radius: 8px; font-size: 9px; font-weight: bold; background: ${taskColor}12; border: 1px solid ${taskColor}25; text-align: right; color: ${taskColor}; line-height: 1.35; font-family: 'Cairo', sans-serif; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box;">
                                      <!-- Portion -->
-                                     <div style="font-size: 8.2px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${taskColor}20; padding: 2px 4px; border-radius: 4px; margin-bottom: 2px; white-space: normal; line-height: 1.15; text-align: center; overflow-wrap: break-word; word-break: break-word;">
+                                     <div style="font-size: 7.8px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${taskColor}20; padding: 2px 4px; border-radius: 4px; margin-bottom: 2px; white-space: normal; line-height: 1.22; text-align: center; overflow-wrap: break-word; word-break: break-word;">
                                        ${customParsed.portion}
                                      </div>
                                      <!-- Action -->
-                                     <div style="display: flex; align-items: center; gap: 3px; margin-top: auto; border-top: 1px dashed ${taskColor}20; padding-top: 1.5px;">
-                                       <span style="font-size: 9px; font-weight: 850; color: ${taskColor}; white-space: nowrap;">${customParsed.action}</span>
+                                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 3px; margin-top: auto; border-top: 1px dashed ${taskColor}20; padding-top: 1.5px;">
+                                       <span style="font-size: 8.4px; font-weight: 850; color: ${taskColor}; white-space: nowrap;">${customParsed.action}</span>
+                                       ${t.targetCount > 1 ? `<span style="opacity: 0.85; font-size: 7px;">تكرار: ${t.targetCount}x</span>` : ""}
                                      </div>
-                                     ${t.targetCount > 1 ? `<div style="opacity: 0.85; font-size: 7px; margin-top: 1px; text-align: left;">تكرار: ${t.targetCount}x</div>` : ""}
                                   </div>
                                 `;
                               }
@@ -1350,16 +1169,95 @@ export default function Settings() {
                                 <div style="flex: 1; padding: 4px 6px; border-radius: 8px; font-size: 9px; font-weight: bold; background: ${taskColor}12; border: 1px solid ${taskColor}25; text-align: right; color: ${taskColor}; line-height: 1.3; font-family: 'Cairo', sans-serif; display: flex; flex-direction: column; justify-content: flex-start; box-sizing: border-box;">
                                    <div style="display: flex; align-items: flex-start; gap: 3px;">
                                      <span style="font-weight: normal; font-size: 10px; margin-top: -1.5px; flex-shrink: 0;">☐</span>
-                                     <span style="width: 100%; white-space: normal; line-height: 1.22; overflow-wrap: break-word; word-break: break-word; font-size: 8.5px;">${t.title}</span>
+                                     <span style="width: 100%; white-space: normal; line-height: 1.22; overflow-wrap: break-word; word-break: break-word; font-size: 8px;">${t.title}</span>
                                    </div>
                                    ${t.targetCount > 1 ? `<div style="opacity: 0.85; font-size: 7px; margin-top: auto; padding-top: 1px; text-align: left;">تكرار: ${t.targetCount}x</div>` : ""}
                                 </div>
                               `;
                             };
 
+                            // Group logic for New Memorization & Consolidation (only merge when tasks share the exact same portion!)
+                            const isThreeGroup =
+                              d_week === 0 ||
+                              d_week === 1 ||
+                              d_week === 3 ||
+                              d_week === 4;
+                            const groupedSlots = isThreeGroup
+                              ? [slots[0], slots[1], slots[2]]
+                              : [slots[0], slots[1]];
+                            const activeGroupedTasks = groupedSlots.filter(
+                              (t) => t !== null,
+                            );
+                            const hasGroupedTasks = activeGroupedTasks.length > 0;
+
+                            let groupedHTML = "";
+                            if (hasGroupedTasks) {
+                              const portionSet = new Set(
+                                activeGroupedTasks.map((t) => {
+                                  const parsed = parsePdfCustomTask(t.title, t.id);
+                                  return parsed ? parsed.portion : cleanTaskGroupLabel(t.title);
+                                }),
+                              );
+
+                              if (portionSet.size === 1) {
+                                const sharedPortion = Array.from(portionSet)[0];
+
+                                const actionBars = groupedSlots
+                                  .map((t) => {
+                                    if (!t) return "";
+                                    const isCastleRev =
+                                      getCastleIndexFromTaskTitle(t.title);
+                                    let taskColor = getTaskColor(t.type);
+                                    if (isCastleRev !== null) {
+                                      taskColor =
+                                        CASTLES_THEMES[isCastleRev].color;
+                                    }
+                                    const parsed = parsePdfCustomTask(t.title, t.id);
+                                    const actionText = parsed
+                                      ? parsed.action
+                                      : t.title;
+
+                                    return `
+                                    <div style="padding: 3px 6px; border-radius: 5px; font-size: 8.8px; font-weight: bold; background: ${taskColor}12; border: 1.2px solid ${taskColor}25; color: ${taskColor}; text-align: right; line-height: 1.25; display: flex; align-items: center; justify-content: space-between; flex: 1; min-height: 20px; box-sizing: border-box;">
+                                      <span style="font-size: 8.6px; font-weight: 850; white-space: nowrap;">${actionText}</span>
+                                      ${t.targetCount > 1 ? `<span style="font-size: 7px; opacity: 0.85; font-family: 'Cairo', sans-serif;">تكرار: ${t.targetCount}x</span>` : ""}
+                                    </div>
+                                  `;
+                                  })
+                                  .filter(Boolean)
+                                  .join("");
+
+                                const flexCount = isThreeGroup ? 3 : 2;
+                                groupedHTML = `
+                                  <div style="flex: ${flexCount}; padding: 5px; border-radius: 8px; border: 1.5px dashed ${dayCastleTheme.color}35; background: ${dayCastleTheme.color}04; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; box-sizing: border-box; overflow: visible;">
+                                     <!-- Shared Portion / Assigned Verses -->
+                                     <div style="font-size: 7.8px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${dayCastleTheme.color}25; padding: 3px 4px; border-radius: 4px; text-align: center; overflow-wrap: break-word; word-break: break-word; line-height: 1.22; font-family: 'Cairo', sans-serif; display: flex; align-items: center; justify-content: center; min-height: 24px;">
+                                       ${sharedPortion || "المقرر اليومي"}
+                                     </div>
+                                     <!-- Action Bars Container -->
+                                     <div style="display: flex; flex-direction: column; gap: 3.5px; flex-grow: 1; justify-content: flex-start;">
+                                       ${actionBars}
+                                     </div>
+                                  </div>
+                                `;
+                              } else {
+                                // Tasks have distinct portions (e.g. Day 7 weekly review vs 2-week cumulative recitation) — display each full portion separately
+                                groupedHTML = groupedSlots
+                                  .map((t) => renderSingleSlot(t))
+                                  .join("");
+                              }
+                            } else {
+                              const flexCount = isThreeGroup ? 3 : 2;
+                              groupedHTML = `<div style="flex: ${flexCount}; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`;
+                            }
+
+                            const slot2HTML = !isThreeGroup
+                              ? renderSingleSlot(slots[2])
+                              : "";
+
                             return (
                               groupedHTML +
-                              emptySlot2HTML +
+                              slot2HTML +
                               renderSingleSlot(slots[3]) +
                               renderSingleSlot(slots[4])
                             );
@@ -1438,46 +1336,6 @@ export default function Settings() {
                                 return `<li style="color: #666; font-family: 'Cairo', sans-serif; font-weight: bold; font-size: 13px;">يوم راحة</li>`;
                               }
 
-                              const getCleanGroupLabel = (
-                                title: string,
-                              ): string => {
-                                let clean = title;
-
-                                // Dynamically split and remove action word prefix if it exists before any colon
-                                if (clean.includes(":")) {
-                                  const parts = clean.split(":");
-                                  const prefix = parts[0];
-                                  const actionWords = [
-                                    "حفظ",
-                                    "تثبيت",
-                                    "مراجعة",
-                                    "تسميع",
-                                    "استماع",
-                                    "القلعة",
-                                  ];
-                                  if (
-                                    !prefix.includes("(") &&
-                                    actionWords.some((w) => prefix.includes(w))
-                                  ) {
-                                    clean = parts.slice(1).join(":").trim();
-                                  }
-                                }
-
-                                // Remove prefix patterns
-                                clean = clean.replace(
-                                  /^(?:تسميع تثبيت|تسميع التثبيت|استماع تثبيت|استماع التثبيت|تسميع تراكمي لـ|تسميع تراكمي|تسميع|تثبيت|حفظ الجديد|حفظ جديد|حفظ|استماع|مراجعة تراكمية لـ|مراجعة تراكمية|مراجعة)\s+/g,
-                                  "",
-                                );
-
-                                // Remove trailing " غيباً"
-                                clean = clean.replace(/ غيباً$/g, "");
-
-                                // Remove trailing repetition descriptions like " (3 مرات)" or " (5 مرات)" or " (1 مرات)"
-                                clean = clean.replace(/\s*\(\d+\s*مرات\)/g, "");
-
-                                return clean.trim();
-                              };
-
                               const getTaskColor = (type: string) => {
                                 switch (type) {
                                   case "memorization":
@@ -1504,7 +1362,7 @@ export default function Settings() {
                                 tasks: any[];
                               }[] = [];
                               day.tasks.forEach((t: any) => {
-                                const cleanLabel = getCleanGroupLabel(t.title);
+                                const cleanLabel = cleanTaskGroupLabel(t.title);
                                 const partMatch = t.id
                                   ? t.id.toString().match(/-part\d+/)
                                   : null;
@@ -1629,9 +1487,7 @@ export default function Settings() {
           `;
         }
 
-        tempContainer.appendChild(pageEl);
         pageElements.push(pageEl);
-
       }
 
       // Generate Clean Arabic Filename
@@ -1731,65 +1587,35 @@ export default function Settings() {
             <title>${planTypeName || 'خطة الحفظ والمراجعة'}</title>
             <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
             <style>
-              @media print {
-                @page {
-                  size: A4 ${isCastleTowerStyle ? 'landscape' : 'portrait'};
-                  margin: 0;
-                }
-                .print-toolbar {
-                  display: none !important;
-                }
-                html, body {
-                  margin: 0 !important;
-                  padding: 0 !important;
-                  background-color: white !important;
-                  -webkit-print-color-adjust: exact !important;
-                  print-color-adjust: exact !important;
-                }
-                .print-page {
-                  page-break-inside: avoid !important;
-                  break-inside: avoid !important;
-                  page-break-after: always;
-                  break-after: page;
-                  width: ${isCastleTowerStyle ? '296mm' : '209mm'} !important;
-                  height: ${isCastleTowerStyle ? '209mm' : '296mm'} !important;
-                  box-sizing: border-box !important;
-                  overflow: hidden !important;
-                  position: relative !important;
-                  display: flex !important;
-                  flex-direction: column !important;
-                  justify-content: flex-start !important;
-                  margin: 0 auto !important;
-                  padding: 0 !important;
-                  border: none !important;
-                }
-                .print-page:last-of-type {
-                  page-break-after: auto !important;
-                  break-after: auto !important;
-                }
-                .print-page > div {
-                  width: 100% !important;
-                  box-sizing: border-box !important;
-                }
-                tr, td, th {
-                  page-break-inside: avoid !important;
-                  break-inside: avoid !important;
-                }
-                table {
-                  page-break-inside: auto !important;
-                }
-                * {
-                  font-family: 'Cairo', sans-serif !important;
-                  letter-spacing: normal !important;
-                  word-spacing: normal !important;
-                  -webkit-font-smoothing: antialiased !important;
-                  text-rendering: optimizeLegibility !important;
-                }
+              * {
+                font-family: 'Cairo', sans-serif !important;
+                letter-spacing: normal !important;
+                word-spacing: normal !important;
+                -webkit-font-smoothing: antialiased !important;
+                text-rendering: optimizeLegibility !important;
+              }
+              body {
+                font-family: 'Cairo', sans-serif;
+                margin: 0;
+                padding: 0;
               }
               @media screen {
                 body {
                   padding-top: 110px !important;
                   background-color: #f3f4f6;
+                  display: flex;
+                  flex-direction: column;
+                  align-items: center;
+                }
+                .print-page {
+                  width: ${isCastleTowerStyle ? '1123px' : '794px'};
+                  height: ${isCastleTowerStyle ? '794px' : '1123px'};
+                  box-sizing: border-box;
+                  background: ${pageBgColor};
+                  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+                  position: relative;
+                  margin-bottom: 20px;
+                  overflow: hidden;
                 }
                 .print-toolbar {
                   position: fixed;
@@ -1877,25 +1703,61 @@ export default function Settings() {
                   border: 1px dashed rgba(212, 175, 55, 0.35);
                 }
               }
-              body {
-                font-family: 'Cairo', sans-serif;
-                margin: 0;
-                padding: 0;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-              }
-              .print-page {
-                width: ${isCastleTowerStyle ? '1123px' : '794px'};
-                height: ${isCastleTowerStyle ? '794px' : '1123px'};
-                box-sizing: border-box;
-                background: white;
-                box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
-                position: relative;
-                margin-bottom: 20px;
-              }
-              * {
-                font-family: 'Cairo', sans-serif !important;
+              @media print {
+                @page {
+                  size: A4 ${isCastleTowerStyle ? 'landscape' : 'portrait'};
+                  margin: 0;
+                }
+                .print-toolbar {
+                  display: none !important;
+                }
+                html, body {
+                  display: block !important;
+                  width: 100% !important;
+                  height: auto !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  background-color: white !important;
+                  overflow: visible !important;
+                  -webkit-print-color-adjust: exact !important;
+                  print-color-adjust: exact !important;
+                }
+                .print-container {
+                  display: block !important;
+                  width: 100% !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                }
+                .print-page {
+                  display: block !important;
+                  page-break-inside: avoid !important;
+                  break-inside: avoid !important;
+                  page-break-after: always !important;
+                  break-after: page !important;
+                  width: ${isCastleTowerStyle ? '297mm' : '210mm'} !important;
+                  height: ${isCastleTowerStyle ? '209.5mm' : '296.5mm'} !important;
+                  max-height: ${isCastleTowerStyle ? '209.5mm' : '296.5mm'} !important;
+                  box-sizing: border-box !important;
+                  overflow: hidden !important;
+                  position: relative !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  border: none !important;
+                  box-shadow: none !important;
+                  background: ${pageBgColor} !important;
+                }
+                .print-page:last-child {
+                  page-break-after: auto !important;
+                  break-after: auto !important;
+                }
+                .print-page > div {
+                  width: 100% !important;
+                  box-sizing: border-box !important;
+                }
+                tr, td, th {
+                  page-break-inside: avoid !important;
+                  break-inside: avoid !important;
+                }
               }
             </style>
           </head>
@@ -1927,16 +1789,18 @@ export default function Settings() {
             </div>
             <script>
               window.onload = function() {
-                const pages = document.querySelectorAll('.print-page, .booklet-scaled-page');
+                const targetHeight = ${targetHeight};
+                const targetWidth = ${targetWidth};
+                const pages = document.querySelectorAll('.print-page');
                 pages.forEach(function(page) {
                   const contentDiv = page.firstElementChild;
                   if (contentDiv) {
                     const contentHeight = contentDiv.scrollHeight;
-                    const isLandscape = page.offsetWidth > page.offsetHeight;
-                    const targetHeight = isLandscape ? 794 : 1123;
-                    if (contentHeight > targetHeight) {
+                    if (contentHeight > targetHeight + 1) {
                       const scale = targetHeight / contentHeight;
-                      contentDiv.style.zoom = scale;
+                      contentDiv.style.transform = 'scale(' + scale + ')';
+                      contentDiv.style.transformOrigin = 'top center';
+                      contentDiv.style.width = targetWidth + 'px';
                     }
                   }
                 });
@@ -1949,11 +1813,12 @@ export default function Settings() {
                     img.onerror = function() { resolve(null); };
                   });
                 });
-                Promise.all(promises).then(function() {
+                const fontsReady = document.fonts ? document.fonts.ready.catch(function() {}) : Promise.resolve();
+                Promise.all([Promise.all(promises), fontsReady]).then(function() {
                   setTimeout(function() {
                     window.focus();
                     window.print();
-                  }, 500);
+                  }, 300);
                 });
               };
             </script>
@@ -2002,16 +1867,14 @@ export default function Settings() {
           }
         }
 
-        if (document.body.contains(tempContainer)) {
-          document.body.removeChild(tempContainer);
-        }
-        setIsExporting(false);
-        setIsPrinting(false);
-        setExportProgress("");
         return;
       }
 
       // MODE: DOWNLOAD or SHARE
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = pdf.internal.pageSize.getHeight();
+      let addedPages = 0;
+
       for (let i = 0; i < pageElements.length; i++) {
         let progressMessage = `جاري معالجة الصفحة ${i + 1} من أصل ${pageElements.length}...`;
         if (i === 0) {
@@ -2025,36 +1888,23 @@ export default function Settings() {
         setExportProgress(progressMessage);
 
         const pageEl = pageElements[i];
-        const restoreColors = patchColorsForHtml2Canvas(pageEl);
-        let canvas;
-        try {
-          canvas = await html2canvas(pageEl, {
-            scale: 3,
-            useCORS: true,
-            backgroundColor: isCastleTowerStyle ? "#FFFDF9" : "#FDFBF7",
-            logging: false,
-          });
-        } finally {
-          restoreColors();
+        if (!pageEl || !pageEl.innerHTML.trim() || !tempContainer) continue;
+
+        const imgData = await capturePageElementToJpeg(pageEl, {
+          tempContainer,
+          targetWidth,
+          targetHeight,
+          backgroundColor: pageBgColor,
+          scale: 2,
+          jpegQuality: 0.92,
+        });
+
+        if (addedPages > 0) {
+          pdf.addPage("a4", isCastleTowerStyle ? "l" : "p");
         }
 
-        const imgData = canvas.toDataURL("image/png");
-
-        if (i > 0) {
-          if (isCastleTowerStyle) {
-            pdf.addPage("a4", "l");
-          } else {
-            pdf.addPage("a4", "p");
-          }
-        }
-
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = pdf.internal.pageSize.getHeight();
-
-        pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight, undefined, "FAST");
-
-        canvas.width = 0;
-        canvas.height = 0;
+        pdf.addImage(imgData, "JPEG", 0, 0, pdfWidth, pdfHeight, undefined, "FAST");
+        addedPages++;
       }
 
       if (mode === "download") {
@@ -2085,14 +1935,13 @@ export default function Settings() {
           setShareModalConfig({ isOpen: true, fileName, pdf });
         }
       }
-
-      if (document.body.contains(tempContainer)) {
-        document.body.removeChild(tempContainer);
-      }
     } catch (error) {
       console.error("Export failed", error);
       console.error("حدث خطأ أثناء التصدير.");
     } finally {
+      if (tempContainer && document.body.contains(tempContainer)) {
+        document.body.removeChild(tempContainer);
+      }
       setIsExporting(false);
       setIsPrinting(false);
       if (mode !== "download") {
@@ -2207,50 +2056,10 @@ export default function Settings() {
       }
     };
 
-    const getCleanGroupLabel = (title: string): string => {
-      let clean = title;
-      if (clean.includes(":")) {
-        const parts = clean.split(":");
-        const prefix = parts[0];
-        const actionWords = ["حفظ", "تثبيت", "مراجعة", "تسميع", "استماع", "القلعة"];
-        if (!prefix.includes("(") && actionWords.some((w) => prefix.includes(w))) {
-          clean = parts.slice(1).join(":").trim();
-        }
-      }
-      clean = clean.replace(
-        /^(?:تسميع تثبيت|تسميع التثبيت|استماع تثبيت|استماع التثبيت|تسميع تراكمي لـ|تسميع تراكمي|تسميع|تثبيت|حفظ الجديد|حفظ جديد|حفظ|استماع|مراجعة تراكمية لـ|مراجعة تراكمية|مراجعة)\s+/g,
-        "",
-      );
-      clean = clean.replace(/ غيباً$/g, "");
-      clean = clean.replace(/\s*\(\d+\s*مرات\)/g, "");
-      return clean.trim();
-    };
-
-    const tempContainer = document.createElement("div");
-    tempContainer.style.position = "fixed";
-    tempContainer.style.left = "0";
-    tempContainer.style.top = "0";
-    tempContainer.style.width = isCastleTowerStyle ? "1123px" : "794px";
-    tempContainer.style.height = "auto";
-    tempContainer.style.overflow = "visible";
-    tempContainer.style.zIndex = "-9999";
-    tempContainer.style.pointerEvents = "none";
-    tempContainer.dir = "rtl";
-    document.body.appendChild(tempContainer);
-
-    const tempStyle = document.createElement("style");
-    tempStyle.textContent = `
-      @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
-      * {
-        font-family: 'Cairo', sans-serif !important;
-        letter-spacing: normal !important;
-        word-spacing: normal !important;
-        -webkit-font-smoothing: antialiased !important;
-        -moz-osx-font-smoothing: grayscale !important;
-        text-rendering: optimizeLegibility !important;
-      }
-    `;
-    tempContainer.appendChild(tempStyle);
+    const targetWidth = isCastleTowerStyle ? 1123 : 794;
+    const targetHeight = isCastleTowerStyle ? 794 : 1123;
+    const pageBgColor = isCastleTowerStyle ? "#FFFDF9" : "#FDFBF7";
+    const tempContainer = createPdfCaptureContainer(targetWidth, targetHeight, pageBgColor);
 
     try {
       if ("fonts" in document) {
@@ -2262,19 +2071,9 @@ export default function Settings() {
 
     try {
       const fullData = generateFullPlan();
-      const chunks: any[][] = [];
-      let currentWeek: any[] = [];
-      const endOfWeekDay = ((activePlan.firstDayOfWeek || 0) + 6) % 7;
-
-      fullData.forEach((day: any) => {
-        currentWeek.push(day);
-        if (day.date.getDay() === endOfWeekDay) {
-          chunks.push(currentWeek);
-          currentWeek = [];
-        }
-      });
-      if (currentWeek.length > 0) {
-        chunks.push(currentWeek);
+      const chunks = chunkPlanDays(fullData).filter((c) => c && c.length > 0);
+      if (fullData.length === 0 || chunks.length === 0) {
+        return;
       }
 
       const pageElements: HTMLDivElement[] = [];
@@ -2283,8 +2082,10 @@ export default function Settings() {
       let planTypeName = "خطة حفظ القرآن الكريم";
       if (activePlan.isSevenCastles) {
         planTypeName = "خطة القلاع السبع للتمكين";
+      } else if (activePlan.isFamiBiShawq) {
+        planTypeName = "خطة فمي بشوق (الختمة الأسبوعية)";
       } else if (activePlan.planType === "review") {
-        planTypeName = "خطة مراجعة وتثبيت";
+        planTypeName = activePlan.presetName || "خطة مراجعة وتثبيت";
       } else if (activePlan.planType === "juz") {
         planTypeName = "خطة حفظ الأجزاء";
       } else if (activePlan.planType === "flexible") {
@@ -2317,13 +2118,11 @@ export default function Settings() {
       }
 
       const planWeeks = chunks.length;
-      const formatWeeksArabic = (weeks: number): string => {
-        if (weeks === 1) return "أسبوع واحد";
-        if (weeks === 2) return "أسبوعان";
-        if (weeks >= 3 && weeks <= 10) return `${weeks} أسابيع`;
-        return `${weeks} أسبوعاً`;
-      };
-      const durationText = formatWeeksArabic(planWeeks);
+      const durationText = formatPlanDurationText(
+        fullData.length,
+        planWeeks,
+        Boolean(activePlan.isFamiBiShawq || activePlan.planType === "review"),
+      );
 
       const startDateStr = format(new Date(fullData[0].date), "yyyy/MM/dd");
       const endDateStr = format(new Date(fullData[fullData.length - 1].date), "yyyy/MM/dd");
@@ -2438,7 +2237,6 @@ export default function Settings() {
         `;
       }
 
-      tempContainer.appendChild(coverEl);
       pageElements.push(coverEl);
 
       if (activePlan.isSevenCastles) {
@@ -2446,7 +2244,6 @@ export default function Settings() {
           activePlan,
           isCastleTowerStyle
         );
-        tempContainer.appendChild(castlesTableEl);
         pageElements.push(castlesTableEl);
       }
 
@@ -2489,7 +2286,7 @@ export default function Settings() {
                   </div>
                 </div>
               </div>
-              <div style="display: flex; gap: 12px; justify-content: space-between; align-items: stretch; width: 100%; margin-top: 15px; flex-grow: 1; height: 580px; box-sizing: border-box;">
+              <div style="display: flex; gap: 12px; justify-content: space-between; align-items: stretch; width: 100%; margin-top: 15px; flex-grow: 1; min-height: 580px; box-sizing: border-box;">
                 ${chunk
                   .map((day) => {
                     const dayName = getArabicDayName(day.date);
@@ -2499,7 +2296,7 @@ export default function Settings() {
                     const dayCastleTheme = CASTLES_THEMES[dayCastleIdx];
 
                     return `
-                    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; position: relative; height: 100%; box-sizing: border-box;">
+                    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; position: relative; min-height: 100%; box-sizing: border-box;">
                       <div style="width: 100%; height: 32px; position: relative; display: block; overflow: visible; margin-bottom: -1px; z-index: 2;">
                         <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width: 100%; height: 100%; display: block;">
                           <polygon points="50,0 0,100 100,100" fill="${dayCastleTheme.color}" />
@@ -2515,11 +2312,12 @@ export default function Settings() {
                               day.tasks.forEach((t: any) => {
                                 const title = t.title || "";
                                 const type = t.type || "";
+                                const tid = t.id ? String(t.id) : "";
                                 const isListening = title.includes("استماع");
                                 const isMemorization = title.includes("حفظ");
                                 const isFixation = title.includes("تثبيت");
-                                const isOldReview = title.includes("المحفوظ القديم") || title.includes("القديم");
-                                const isCastleRev = getCastleIndexFromTaskTitle(title) !== null || title.includes("القلعة");
+                                const isOldReview = tid.startsWith("old-rev-") || title.includes("المحفوظ القديم") || title.includes("القديم");
+                                const isCastleRev = tid.startsWith("sc-castle-rev-") || getCastleIndexFromTaskTitle(title) !== null || title.includes("القلعة");
                                 const isRecitation = title.includes("تسميع");
                                 const isReviewWeek = title.includes("مراجعة محفوظ الأسبوع") || (type === "review" && !isCastleRev && !isOldReview);
 
@@ -2566,80 +2364,23 @@ export default function Settings() {
                             `;
                             }
 
-                            const isThreeGroup = d_week === 0 || d_week === 1 || d_week === 3 || d_week === 4;
-                            const groupedSlots = isThreeGroup ? [slots[0], slots[1], slots[2]] : [slots[0], slots[1]];
-                            const hasGroupedTasks = groupedSlots.some((t) => t !== null);
-
-                            let groupedHTML = "";
-                            if (hasGroupedTasks) {
-                              let sharedPortion = "";
-                              groupedSlots.forEach((t) => {
-                                if (t && !sharedPortion) {
-                                  const parsed = parseCustomTask(t.title);
-                                  if (parsed) sharedPortion = parsed.portion;
-                                }
-                              });
-                              if (!sharedPortion) {
-                                const activeT = groupedSlots.find((t) => t !== null);
-                                if (activeT) {
-                                  sharedPortion = activeT.title.replace(/^(استماع|حفظ|تثبيت|تسميع|مراجعة|تثبيت المقدار الجديد|حفظ جديد)[:\s]*/, "").trim();
-                                }
-                              }
-
-                              const actionBars = groupedSlots
-                                .map((t) => {
-                                  if (!t) return "";
-                                  const isCastleRev = getCastleIndexFromTaskTitle(t.title);
-                                  let taskColor = getTaskColorLocal(t.type);
-                                  if (isCastleRev !== null) taskColor = CASTLES_THEMES[isCastleRev].color;
-                                  const parsed = parseCustomTask(t.title);
-                                  const actionText = parsed ? parsed.action : t.title;
-
-                                  return `
-                                  <div style="padding: 3px 6px; border-radius: 5px; font-size: 8.8px; font-weight: bold; background: ${taskColor}12; border: 1.2px solid ${taskColor}25; color: ${taskColor}; text-align: right; line-height: 1.25; display: flex; align-items: center; justify-content: space-between; flex: 1; min-height: 20px; box-sizing: border-box;">
-                                    <span style="font-size: 8.8px; font-weight: 850; white-space: nowrap;">${actionText}</span>
-                                    ${t.targetCount > 1 ? `<span style="font-size: 7px; opacity: 0.85; font-family: 'Cairo', sans-serif;">تكرار: ${t.targetCount}x</span>` : ""}
-                                  </div>
-                                `;
-                                })
-                                .filter(Boolean)
-                                .join("");
-
-                              const flexCount = isThreeGroup ? 3 : 2;
-                              groupedHTML = `
-                                <div style="flex: ${flexCount}; padding: 5px; border-radius: 8px; border: 1.5px dashed ${dayCastleTheme.color}35; background: ${dayCastleTheme.color}04; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; box-sizing: border-box; overflow: visible;">
-                                   <div style="font-size: 8.2px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${dayCastleTheme.color}25; padding: 2px 4px; border-radius: 4px; text-align: center; overflow-wrap: break-word; word-break: break-word; line-height: 1.2; font-family: 'Cairo', sans-serif; display: flex; align-items: center; justify-content: center; min-height: 24px;">
-                                     ${sharedPortion || "المقرر اليومي"}
-                                   </div>
-                                   <div style="display: flex; flex-direction: column; gap: 3.5px; flex-grow: 1; justify-content: flex-start;">
-                                     ${actionBars}
-                                   </div>
-                                </div>
-                              `;
-                            } else {
-                              const flexCount = isThreeGroup ? 3 : 2;
-                              groupedHTML = `<div style="flex: ${flexCount}; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`;
-                            }
-
-                            const emptySlot2HTML = !isThreeGroup ? `<div style="flex: 1; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>` : "";
-
                             const renderSingleSlot = (t: any) => {
                               if (!t) return `<div style="flex: 1; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`;
                               const isCastleRev = getCastleIndexFromTaskTitle(t.title);
                               let taskColor = getTaskColorLocal(t.type);
                               if (isCastleRev !== null) taskColor = CASTLES_THEMES[isCastleRev].color;
-                              const customParsed = parseCustomTask(t.title);
+                              const customParsed = parsePdfCustomTask(t.title, t.id);
 
                               if (customParsed) {
                                 return `
                                   <div style="flex: 1; padding: 4px 6px; border-radius: 8px; font-size: 9px; font-weight: bold; background: ${taskColor}12; border: 1px solid ${taskColor}25; text-align: right; color: ${taskColor}; line-height: 1.35; font-family: 'Cairo', sans-serif; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box;">
-                                     <div style="font-size: 8.2px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${taskColor}20; padding: 2px 4px; border-radius: 4px; margin-bottom: 2px; white-space: normal; line-height: 1.15; text-align: center; overflow-wrap: break-word; word-break: break-word;">
+                                     <div style="font-size: 7.8px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${taskColor}20; padding: 2px 4px; border-radius: 4px; margin-bottom: 2px; white-space: normal; line-height: 1.22; text-align: center; overflow-wrap: break-word; word-break: break-word;">
                                        ${customParsed.portion}
-                                      </div>
-                                     <div style="display: flex; align-items: center; gap: 3px; margin-top: auto; border-top: 1px dashed ${taskColor}20; padding-top: 1.5px;">
-                                       <span style="font-size: 9px; font-weight: 850; color: ${taskColor}; white-space: nowrap;">${customParsed.action}</span>
                                      </div>
-                                     ${t.targetCount > 1 ? `<div style="opacity: 0.85; font-size: 7px; margin-top: 1px; text-align: left;">تكرار: ${t.targetCount}x</div>` : ""}
+                                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 3px; margin-top: auto; border-top: 1px dashed ${taskColor}20; padding-top: 1.5px;">
+                                       <span style="font-size: 8.4px; font-weight: 850; color: ${taskColor}; white-space: nowrap;">${customParsed.action}</span>
+                                       ${t.targetCount > 1 ? `<span style="opacity: 0.85; font-size: 7px;">تكرار: ${t.targetCount}x</span>` : ""}
+                                     </div>
                                   </div>
                                 `;
                               }
@@ -2648,14 +2389,73 @@ export default function Settings() {
                                 <div style="flex: 1; padding: 4px 6px; border-radius: 8px; font-size: 9px; font-weight: bold; background: ${taskColor}12; border: 1px solid ${taskColor}25; text-align: right; color: ${taskColor}; line-height: 1.3; font-family: 'Cairo', sans-serif; display: flex; flex-direction: column; justify-content: flex-start; box-sizing: border-box;">
                                    <div style="display: flex; align-items: flex-start; gap: 3px;">
                                      <span style="font-weight: normal; font-size: 10px; margin-top: -1.5px; flex-shrink: 0;">☐</span>
-                                     <span style="width: 100%; white-space: normal; line-height: 1.22; overflow-wrap: break-word; word-break: break-word; font-size: 8.5px;">${t.title}</span>
+                                     <span style="width: 100%; white-space: normal; line-height: 1.22; overflow-wrap: break-word; word-break: break-word; font-size: 8px;">${t.title}</span>
                                    </div>
                                    ${t.targetCount > 1 ? `<div style="opacity: 0.85; font-size: 7px; margin-top: auto; padding-top: 1px; text-align: left;">تكرار: ${t.targetCount}x</div>` : ""}
                                 </div>
                               `;
                             };
 
-                            return groupedHTML + emptySlot2HTML + renderSingleSlot(slots[3]) + renderSingleSlot(slots[4]);
+                            const isThreeGroup = d_week === 0 || d_week === 1 || d_week === 3 || d_week === 4;
+                            const groupedSlots = isThreeGroup ? [slots[0], slots[1], slots[2]] : [slots[0], slots[1]];
+                            const activeGroupedTasks = groupedSlots.filter((t) => t !== null);
+                            const hasGroupedTasks = activeGroupedTasks.length > 0;
+
+                            let groupedHTML = "";
+                            if (hasGroupedTasks) {
+                              const portionSet = new Set(
+                                activeGroupedTasks.map((t) => {
+                                  const parsed = parsePdfCustomTask(t.title, t.id);
+                                  return parsed ? parsed.portion : cleanTaskGroupLabel(t.title);
+                                }),
+                              );
+
+                              if (portionSet.size === 1) {
+                                const sharedPortion = Array.from(portionSet)[0];
+
+                                const actionBars = groupedSlots
+                                  .map((t) => {
+                                    if (!t) return "";
+                                    const isCastleRev = getCastleIndexFromTaskTitle(t.title);
+                                    let taskColor = getTaskColorLocal(t.type);
+                                    if (isCastleRev !== null) taskColor = CASTLES_THEMES[isCastleRev].color;
+                                    const parsed = parsePdfCustomTask(t.title, t.id);
+                                    const actionText = parsed ? parsed.action : t.title;
+
+                                    return `
+                                    <div style="padding: 3px 6px; border-radius: 5px; font-size: 8.8px; font-weight: bold; background: ${taskColor}12; border: 1.2px solid ${taskColor}25; color: ${taskColor}; text-align: right; line-height: 1.25; display: flex; align-items: center; justify-content: space-between; flex: 1; min-height: 20px; box-sizing: border-box;">
+                                      <span style="font-size: 8.6px; font-weight: 850; white-space: nowrap;">${actionText}</span>
+                                      ${t.targetCount > 1 ? `<span style="font-size: 7px; opacity: 0.85; font-family: 'Cairo', sans-serif;">تكرار: ${t.targetCount}x</span>` : ""}
+                                    </div>
+                                  `;
+                                  })
+                                  .filter(Boolean)
+                                  .join("");
+
+                                const flexCount = isThreeGroup ? 3 : 2;
+                                groupedHTML = `
+                                  <div style="flex: ${flexCount}; padding: 5px; border-radius: 8px; border: 1.5px dashed ${dayCastleTheme.color}35; background: ${dayCastleTheme.color}04; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; box-sizing: border-box; overflow: visible;">
+                                     <div style="font-size: 7.8px; font-weight: 800; color: #1e293b; background: #ffffff; border: 1.2px solid ${dayCastleTheme.color}25; padding: 3px 4px; border-radius: 4px; text-align: center; overflow-wrap: break-word; word-break: break-word; line-height: 1.22; font-family: 'Cairo', sans-serif; display: flex; align-items: center; justify-content: center; min-height: 24px;">
+                                       ${sharedPortion || "المقرر اليومي"}
+                                     </div>
+                                     <div style="display: flex; flex-direction: column; gap: 3.5px; flex-grow: 1; justify-content: flex-start;">
+                                       ${actionBars}
+                                     </div>
+                                  </div>
+                                `;
+                              } else {
+                                groupedHTML = groupedSlots
+                                  .map((t) => renderSingleSlot(t))
+                                  .join("");
+                              }
+                            } else {
+                              const flexCount = isThreeGroup ? 3 : 2;
+                              groupedHTML = `<div style="flex: ${flexCount}; border: 1px dashed rgba(0,0,0,0.02); border-radius: 8px; box-sizing: border-box; background: transparent;"></div>`;
+                            }
+
+                            const slot2HTML = !isThreeGroup ? renderSingleSlot(slots[2]) : "";
+
+                            return groupedHTML + slot2HTML + renderSingleSlot(slots[3]) + renderSingleSlot(slots[4]);
                           })()}
                         </div>
                         <div style="margin-top: auto; padding-top: 8px; border-top: 2px dashed ${dayCastleTheme.color}25; text-align: center;">
@@ -2726,7 +2526,7 @@ export default function Settings() {
 
                               const dayGroups: { key: string; label: string; tasks: any[]; }[] = [];
                               day.tasks.forEach((t: any) => {
-                                const cleanLabel = getCleanGroupLabel(t.title);
+                                const cleanLabel = cleanTaskGroupLabel(t.title);
                                 const partMatch = t.id ? t.id.toString().match(/-part\d+/) : null;
                                 const partSuffix = partMatch ? partMatch[0] : "";
                                 const key = t.pages && t.pages.length > 0
@@ -2803,11 +2603,26 @@ export default function Settings() {
           `;
         }
 
-        tempContainer.appendChild(pageEl);
         pageElements.push(pageEl);
       }
 
-      // Capture pages
+      // Compute booklet layout & rotation indices upfront so rotation happens directly during capture
+      const originalCount = pageElements.length;
+      const remainder = originalCount % 4;
+      const padCount = remainder === 0 ? 0 : 4 - remainder;
+      const N = originalCount + padCount;
+      const S = N / 4;
+
+      const indicesToRotate = new Set<number>();
+      if (isCastleTowerStyle) {
+        for (let s = 0; s < S; s++) {
+          indicesToRotate.add(N - 1 - 2 * s);
+          indicesToRotate.add(2 * s + 1);
+          indicesToRotate.add(N - 2 - 2 * s);
+        }
+      }
+
+      // Capture pages one at a time at high quality JPEG (fast & zero blank pages)
       const capturedImages: string[] = [];
       for (let i = 0; i < pageElements.length; i++) {
         let progressMessage = `جاري معالجة الصفحة ${i + 1} من أصل ${pageElements.length}...`;
@@ -2822,126 +2637,30 @@ export default function Settings() {
         setExportProgressBooklet(progressMessage);
 
         const pageEl = pageElements[i];
-        
-        // --- Apply scaling wrapper for PDF export ---
-        const innerDiv = pageEl.firstElementChild as HTMLElement;
-        let originalParent = null;
-        let wrapper = null;
-        if (innerDiv) {
-          const contentHeight = innerDiv.scrollHeight;
-          const targetHeight = isCastleTowerStyle ? 794 : 1123;
-          const targetWidth = isCastleTowerStyle ? 1123 : 794;
-          if (contentHeight > targetHeight) {
-            const scale = targetHeight / contentHeight;
-            wrapper = document.createElement("div");
-            wrapper.style.width = `${targetWidth}px`;
-            wrapper.style.height = `${targetHeight}px`;
-            wrapper.style.overflow = "hidden";
-            wrapper.style.display = "flex";
-            wrapper.style.justifyContent = "center";
-            
-            innerDiv.style.transform = `scale(${scale})`;
-            innerDiv.style.transformOrigin = "top center";
-            innerDiv.style.height = `${contentHeight}px`;
-            innerDiv.style.width = `${targetWidth}px`;
-            innerDiv.style.maxHeight = "none";
-            innerDiv.style.flexShrink = "0";
-            
-            originalParent = innerDiv.parentNode;
-            originalParent.replaceChild(wrapper, innerDiv);
-            wrapper.appendChild(innerDiv);
-          }
-        }
-        // --------------------------------------------
-
-        const restoreColors = patchColorsForHtml2Canvas(pageEl);
-        let canvas;
-        try {
-          canvas = await html2canvas(pageEl, {
-            scale: 3,
-            useCORS: true,
-            backgroundColor: isCastleTowerStyle ? "#FFFDF9" : "#FDFBF7",
-            logging: false,
-          });
-        } finally {
-          restoreColors();
-        }
-
-        // --- Undo scaling wrapper ---
-        if (wrapper && innerDiv && originalParent) {
-           wrapper.removeChild(innerDiv);
-           originalParent.replaceChild(innerDiv, wrapper);
-           innerDiv.style.transform = "";
-           innerDiv.style.transformOrigin = "";
-           innerDiv.style.height = "";
-           innerDiv.style.width = "";
-           innerDiv.style.maxHeight = "";
-           innerDiv.style.flexShrink = "";
-        }
-        // ----------------------------
-        
-        const imgData = canvas.toDataURL("image/png");
+        const imgData = await capturePageElementToJpeg(pageEl, {
+          tempContainer,
+          targetWidth,
+          targetHeight,
+          backgroundColor: pageBgColor,
+          scale: 2,
+          jpegQuality: 0.92,
+          rotate180: indicesToRotate.has(i),
+        });
         capturedImages.push(imgData);
-
-        canvas.width = 0;
-        canvas.height = 0;
       }
 
       // Booklet imposition
       setExportProgressBooklet("جاري تطبيق نظام الفرز والترتيب الاحترافي للكتيب (Booklet Imposition)...");
 
-      const originalCount = capturedImages.length;
-      const remainder = originalCount % 4;
-      const padCount = remainder === 0 ? 0 : 4 - remainder;
       const paddedImages = [...capturedImages];
       for (let i = 0; i < padCount; i++) {
         paddedImages.push("");
-      }
-
-      const N = paddedImages.length;
-      const S = N / 4;
-
-      const rotatedPaddedImages = [...paddedImages];
-      if (isCastleTowerStyle) {
-        setExportProgressBooklet("جاري تدوير الصفحات...");
-        const rotateImage180 = (src: string): Promise<string> => {
-          return new Promise((resolve) => {
-            if (!src) return resolve(src);
-            const img = new Image();
-            img.onload = () => {
-              const c = document.createElement("canvas");
-              c.width = img.width;
-              c.height = img.height;
-              const ctx = c.getContext("2d");
-              if (ctx) {
-                ctx.translate(img.width / 2, img.height / 2);
-                ctx.rotate(Math.PI);
-                ctx.drawImage(img, -img.width / 2, -img.height / 2);
-                resolve(c.toDataURL("image/png", 0.7));
-              } else {
-                resolve(src);
-              }
-            };
-            img.onerror = () => resolve(src);
-            img.src = src;
-          });
-        };
-        for (let s = 0; s < S; s++) {
-          const frontRightIdx = N - 1 - 2 * s;
-          const backRightIdx = 2 * s + 1;
-          const backLeftIdx = N - 2 - 2 * s;
-          if (rotatedPaddedImages[frontRightIdx]) rotatedPaddedImages[frontRightIdx] = await rotateImage180(rotatedPaddedImages[frontRightIdx]);
-          if (rotatedPaddedImages[backRightIdx]) rotatedPaddedImages[backRightIdx] = await rotateImage180(rotatedPaddedImages[backRightIdx]);
-          if (rotatedPaddedImages[backLeftIdx]) rotatedPaddedImages[backLeftIdx] = await rotateImage180(rotatedPaddedImages[backLeftIdx]);
-        }
       }
 
       let jsPdfPaper = "a4";
       if (bookletPaperSize === "a3_to_a4") jsPdfPaper = "a3";
       else if (bookletPaperSize === "letter") jsPdfPaper = "letter";
       else if (bookletPaperSize === "legal") jsPdfPaper = "legal";
-
-
 
       const pdfOrientation = isCastleTowerStyle ? "p" : "l";
       const pdf = new jsPDF(pdfOrientation, "mm", jsPdfPaper);
@@ -2952,14 +2671,14 @@ export default function Settings() {
       const outerMargin = bookletOuterMargin;
 
       let slotW, slotH, leftX, rightX, topY, bottomY;
-      
+
       if (isCastleTowerStyle) {
         const halfH = H / 2;
         slotW = W - 2 * outerMargin;
         slotH = halfH - outerMargin - g / 2;
         topY = outerMargin;
         bottomY = halfH + g / 2;
-        leftX = outerMargin; // not really left/right, just full width
+        leftX = outerMargin;
         rightX = outerMargin;
       } else {
         const halfW = W / 2;
@@ -2976,14 +2695,14 @@ export default function Settings() {
         if (s > 0) {
           pdf.addPage(jsPdfPaper, pdfOrientation);
         }
-        
-        const frontLeftIdx = 2 * s; 
+
+        const frontLeftIdx = 2 * s;
         if (paddedImages[frontLeftIdx]) {
           pdf.addImage(
             paddedImages[frontLeftIdx],
-            "PNG",
-            isCastleTowerStyle ? leftX : leftX,
-            isCastleTowerStyle ? bottomY : topY, // Castle: Bottom half
+            "JPEG",
+            leftX,
+            isCastleTowerStyle ? bottomY : topY,
             slotW,
             slotH,
             undefined,
@@ -2994,40 +2713,45 @@ export default function Settings() {
         const frontRightIdx = N - 1 - 2 * s;
         if (paddedImages[frontRightIdx]) {
           pdf.addImage(
-            isCastleTowerStyle && rotatedPaddedImages[frontRightIdx] ? rotatedPaddedImages[frontRightIdx] : paddedImages[frontRightIdx],
-            "PNG",
-            isCastleTowerStyle ? leftX : rightX, 
-            isCastleTowerStyle ? topY : topY, // Castle: Top half
+            paddedImages[frontRightIdx],
+            "JPEG",
+            isCastleTowerStyle ? leftX : rightX,
+            topY,
             slotW,
             slotH,
             undefined,
             "FAST"
           );
+        }
+
+        // BACK SIDE (skip completely empty trailing back page when S === 1)
+        const backRightIdx = 2 * s + 1;
+        const backLeftIdx = N - 2 - 2 * s;
+        if (S === 1 && !paddedImages[backRightIdx] && !paddedImages[backLeftIdx]) {
+          continue;
         }
 
         pdf.addPage(jsPdfPaper, pdfOrientation);
 
-        const backRightIdx = 2 * s + 1; 
         if (paddedImages[backRightIdx]) {
           pdf.addImage(
-            isCastleTowerStyle && rotatedPaddedImages[backRightIdx] ? rotatedPaddedImages[backRightIdx] : paddedImages[backRightIdx],
-            "PNG",
-            isCastleTowerStyle ? leftX : rightX, 
-            isCastleTowerStyle ? bottomY : topY, // Castle: Bottom half
+            paddedImages[backRightIdx],
+            "JPEG",
+            isCastleTowerStyle ? leftX : rightX,
+            isCastleTowerStyle ? bottomY : topY,
             slotW,
             slotH,
             undefined,
             "FAST"
           );
         }
-        
-        const backLeftIdx = N - 2 - 2 * s; 
+
         if (paddedImages[backLeftIdx]) {
           pdf.addImage(
-            isCastleTowerStyle && rotatedPaddedImages[backLeftIdx] ? rotatedPaddedImages[backLeftIdx] : paddedImages[backLeftIdx],
-            "PNG",
-            isCastleTowerStyle ? leftX : leftX, 
-            isCastleTowerStyle ? topY : topY, // Castle: Top half
+            paddedImages[backLeftIdx],
+            "JPEG",
+            leftX,
+            topY,
             slotW,
             slotH,
             undefined,

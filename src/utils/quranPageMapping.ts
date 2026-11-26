@@ -7,7 +7,15 @@ export interface VerseRange {
   end: number;
 }
 
-export const SURAH_METADATAList = [
+export interface SurahMetadata {
+  name: string;
+  startPage: number;
+  endPage: number;
+  startVerse: number;
+  endVerse: number;
+}
+
+export const SURAH_METADATAList: SurahMetadata[] = [
   { name: "الفاتحة", startPage: 1, endPage: 1, startVerse: 1, endVerse: 7 },
   { name: "البقرة", startPage: 2, endPage: 49, startVerse: 1, endVerse: 286 },
   { name: "آل عمران", startPage: 50, endPage: 76, startVerse: 1, endVerse: 200 },
@@ -136,17 +144,60 @@ export function getVerseRangeForPage(pageNumber: number): VerseRange[] {
   return [{ surah: "البقرة", start: 1, end: 1 }];
 }
 
+function normalizeSurahKey(name: string): string {
+  return name
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/^(?:سورة|سوره)\s+/u, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function findSurahMeta(rawName: string): SurahMetadata | undefined {
+  const key = normalizeSurahKey(rawName);
+  if (!key) return undefined;
+  return SURAH_METADATAList.find(s => normalizeSurahKey(s.name) === key);
+}
+
+export function getSurahIndex(rawName: string): number {
+  const key = normalizeSurahKey(rawName);
+  if (!key) return -1;
+  return SURAH_METADATAList.findIndex(s => normalizeSurahKey(s.name) === key);
+}
+
 export function formatVerseDescription(ranges: VerseRange[]): string {
-  if (ranges.length === 0) return "";
-  
-  // First, merge within the same surah
-  const merged: VerseRange[] = [];
-  for (const r of ranges) {
+  if (!ranges || ranges.length === 0) return "";
+
+  // Canonicalize each range and attach its Mushaf surah index
+  const normalized = ranges
+    .map(r => {
+      const meta = findSurahMeta(r.surah);
+      const surahName = meta ? meta.name : r.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
+      const surahIdx = meta ? SURAH_METADATAList.indexOf(meta) : -1;
+      const start = Math.min(r.start, r.end);
+      const end = Math.max(r.start, r.end);
+      return { surah: surahName, start, end, surahIdx };
+    })
+    .filter(r => r.surah && r.start > 0 && r.end >= r.start);
+
+  if (normalized.length === 0) return "";
+
+  // Sort in canonical Mushaf order so ascending & descending collections merge into clean contiguous spans
+  const allKnown = normalized.every(r => r.surahIdx >= 0);
+  if (allKnown) {
+    normalized.sort((a, b) => (a.surahIdx !== b.surahIdx ? a.surahIdx - b.surahIdx : a.start - b.start));
+  }
+
+  // Merge overlapping or adjacent ranges within the same surah
+  const merged: { surah: string; start: number; end: number; surahIdx: number }[] = [];
+  for (const r of normalized) {
     if (merged.length === 0) {
       merged.push({ ...r });
     } else {
       const last = merged[merged.length - 1];
-      if (last.surah === r.surah) {
+      if (last.surah === r.surah && r.start <= last.end + 1) {
         last.start = Math.min(last.start, r.start);
         last.end = Math.max(last.end, r.end);
       } else {
@@ -155,65 +206,55 @@ export function formatVerseDescription(ranges: VerseRange[]): string {
     }
   }
 
-  // Then group into continuous blocks across surahs
-  const groups: VerseRange[][] = [];
-  if (merged.length > 0) {
-    let currentGroup = [merged[0]];
-    for (let i = 1; i < merged.length; i++) {
-      const prev = merged[i - 1];
-      const curr = merged[i];
-      const prevName = prev.surah.startsWith("سورة") ? prev.surah.replace("سورة ", "") : prev.surah;
-      const currName = curr.surah.startsWith("سورة") ? curr.surah.replace("سورة ", "") : curr.surah;
-      const prevIdx = SURAH_METADATAList.findIndex(s => s.name === prevName);
-      const currIdx = SURAH_METADATAList.findIndex(s => s.name === currName);
-      
-      let isContinuous = false;
-      if (prevIdx >= 0 && currIdx === prevIdx + 1) {
-        if (prev.end === SURAH_METADATAList[prevIdx].endVerse && curr.start === 1) {
-          isContinuous = true;
-        }
-      }
-      
-      if (isContinuous) {
-        currentGroup.push(curr);
-      } else {
-        groups.push(currentGroup);
-        currentGroup = [curr];
+  // Group into continuous blocks across consecutive surahs
+  const groups: { surah: string; start: number; end: number; surahIdx: number }[][] = [];
+  let currentGroup = [merged[0]];
+  for (let i = 1; i < merged.length; i++) {
+    const prev = merged[i - 1];
+    const curr = merged[i];
+    let isContinuous = false;
+    if (prev.surahIdx >= 0 && curr.surahIdx === prev.surahIdx + 1) {
+      if (prev.end >= SURAH_METADATAList[prev.surahIdx].endVerse && curr.start === 1) {
+        isContinuous = true;
       }
     }
-    groups.push(currentGroup);
-  }
-
-  return groups.map(g => {
-    if (g.length === 1) {
-      const r = g[0];
-      const surahName = r.surah.startsWith("سورة") ? r.surah.replace("سورة ", "") : r.surah;
-      if (r.start === r.end) return `${surahName}: الآية ${r.start}`;
-      return `${surahName}: الآية ${r.start} إلى ${r.end}`;
+    if (isContinuous) {
+      currentGroup.push(curr);
     } else {
-      const startRange = g[0];
-      const endRange = g[g.length - 1];
-      const startName = startRange.surah.startsWith("سورة") ? startRange.surah.replace("سورة ", "") : startRange.surah;
-      const endName = endRange.surah.startsWith("سورة") ? endRange.surah.replace("سورة ", "") : endRange.surah;
-      return `من ${startName}: الآية ${startRange.start} إلى ${endName}: الآية ${endRange.end}`;
+      groups.push(currentGroup);
+      currentGroup = [curr];
     }
-  }).join("، و ");
+  }
+  groups.push(currentGroup);
+
+  return groups
+    .map(g => {
+      if (g.length === 1) {
+        const r = g[0];
+        if (r.start === r.end) return `سورة ${r.surah} الآية ${r.start}`;
+        return `سورة ${r.surah} من الآية ${r.start} إلى الآية ${r.end}`;
+      } else {
+        const startRange = g[0];
+        const endRange = g[g.length - 1];
+        return `من سورة ${startRange.surah} الآية ${startRange.start} إلى سورة ${endRange.surah} الآية ${endRange.end}`;
+      }
+    })
+    .join("، و");
 }
 
 export type PageSection = "full" | "first_half" | "second_half" | "first_quarter" | "second_quarter" | "third_quarter" | "fourth_quarter";
 
-export function getPageVerseSubset(pageNumber: number, section?: PageSection): VerseRange[] {
-  const fullRanges = getVerseRangeForPage(pageNumber);
-  
-  if (!section || section === "full" || fullRanges.length === 0) {
-    return fullRanges;
+export function getVerseSubsetFromRanges(fullRanges: VerseRange[], section?: PageSection): VerseRange[] {
+  if (!fullRanges || fullRanges.length === 0) return [];
+  if (!section || section === "full") {
+    return fullRanges.map(r => ({ ...r }));
   }
 
   // Flatten to individual verses to handle splits accurately even across surahs
-  const allVerses: {surah: string, v: number}[] = [];
+  const allVerses: { surah: string; v: number }[] = [];
   fullRanges.forEach(r => {
-    for(let v = r.start; v <= r.end; v++) {
-      allVerses.push({surah: r.surah, v});
+    for (let v = r.start; v <= r.end; v++) {
+      allVerses.push({ surah: r.surah, v });
     }
   });
 
@@ -224,29 +265,53 @@ export function getPageVerseSubset(pageNumber: number, section?: PageSection): V
   let endIdx = total - 1;
 
   if (section === "first_half") {
-    endIdx = Math.floor(total / 2) - 1;
+    if (total === 1) {
+      startIdx = 0;
+      endIdx = 0;
+    } else {
+      startIdx = 0;
+      endIdx = Math.floor(total / 2) - 1;
+    }
   } else if (section === "second_half") {
-    startIdx = Math.floor(total / 2);
+    if (total === 1) {
+      startIdx = 0;
+      endIdx = 0;
+    } else {
+      startIdx = Math.floor(total / 2);
+      endIdx = total - 1;
+    }
   } else if (section.endsWith("_quarter")) {
     const qIdx = ["first_quarter", "second_quarter", "third_quarter", "fourth_quarter"].indexOf(section);
-    const qSize = Math.max(1, Math.floor(total / 4));
-    startIdx = qIdx * qSize;
-    endIdx = (qIdx === 3) ? total - 1 : Math.min(total - 1, startIdx + qSize - 1);
+    if (qIdx < 0) return fullRanges.map(r => ({ ...r }));
+    if (total >= 4) {
+      startIdx = Math.floor((qIdx * total) / 4);
+      endIdx = Math.floor(((qIdx + 1) * total) / 4) - 1;
+    } else {
+      // Pages with 1, 2, or 3 verses (e.g. p.48 Ayat Al-Dayn, p.106): map each quarter proportionally so no quarter is ever empty
+      const idx = Math.min(total - 1, Math.floor((qIdx * total) / 4));
+      startIdx = idx;
+      endIdx = idx;
+    }
   }
 
-  if (startIdx >= total) return [];
+  if (startIdx < 0) startIdx = 0;
+  if (endIdx < startIdx) endIdx = startIdx;
+  if (startIdx >= total) {
+    startIdx = total - 1;
+    endIdx = total - 1;
+  }
 
   const subset = allVerses.slice(startIdx, endIdx + 1);
   const subRanges: VerseRange[] = [];
   let currRange: VerseRange | null = null;
   subset.forEach(item => {
     if (!currRange) {
-      currRange = {surah: item.surah, start: item.v, end: item.v};
+      currRange = { surah: item.surah, start: item.v, end: item.v };
     } else if (currRange.surah === item.surah && item.v === currRange.end + 1) {
       currRange.end = item.v;
     } else {
       subRanges.push(currRange);
-      currRange = {surah: item.surah, start: item.v, end: item.v};
+      currRange = { surah: item.surah, start: item.v, end: item.v };
     }
   });
   if (currRange) subRanges.push(currRange);
@@ -254,144 +319,193 @@ export function getPageVerseSubset(pageNumber: number, section?: PageSection): V
   return subRanges;
 }
 
+export function getPageVerseSubset(pageNumber: number, section?: PageSection): VerseRange[] {
+  const fullRanges = getVerseRangeForPage(pageNumber);
+  return getVerseSubsetFromRanges(fullRanges, section);
+}
+
 export function getPageVerseDescription(pageNumber: number, section?: PageSection): string {
   const subsets = getPageVerseSubset(pageNumber, section);
-  if (subsets.length === 0) return "نهاية الصفحة";
+  if (subsets.length === 0) return "";
   return formatVerseDescription(subsets);
 }
 
 export function parseVerseRangesFromArabicText(text: string): VerseRange[] {
   const ranges: VerseRange[] = [];
   if (!text) return ranges;
-  
-  // Normalize text - remove parentheses, normalize spaces
-  const normalized = text.replace(/[()]/g, ' ').replace(/\s+/g, ' ');
+
+  // Normalize text - remove parentheses & diacritics, normalize spaces
+  let working = text
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[()]/g, " ")
+    .replace(/\s+/g, " ");
 
   const normalizeRegexStr = (name: string) => {
-    return name.replace(/[أإآا]/g, '[أإآا]').replace(/[ةه]/g, '[ةه]').replace(" ", "\\s+");
+    return name
+      .replace(/[أإآا]/g, "[أإآا]")
+      .replace(/[ةه]/g, "[ةه]")
+      .replace(/[ىي]/g, "[ىي]")
+      .replace(/\s+/g, "\\s+");
   };
 
-  const surahNamesPattern = SURAH_METADATAList.map(s => normalizeRegexStr(s.name)).join('|');
+  // Sort descending by length so longer Surah names always match before shorter ones (e.g. "ص", "ق")
+  const surahNamesPattern = [...SURAH_METADATAList]
+    .sort((a, b) => b.name.length - a.name.length)
+    .map(s => normalizeRegexStr(s.name))
+    .join("|");
+
   const surahPrefixes = `(?:(?:لـ\\s+|من\\s+|من\\s+لـ\\s+)?(?:سورة\\s+)?)?`;
+  const arBoundaryBefore = `(?<![\\u0621-\\u064A])`;
+  const arBoundaryAfter = `(?![\\u0621-\\u064A])`;
 
-  // 1. Match pattern: "سورة (الاسم): الآية (الرقم) إلى سورة (الاسم2): الآية (الرقم)"
-  const pattern1 = new RegExp(`${surahPrefixes}(${surahNamesPattern}):\\s*(?:الآية|الآيات)\\s*(\\d+)\\s*(?:إلى|-)\\s*${surahPrefixes}(${surahNamesPattern}):\\s*(?:الآية|الآيات)\\s*(\\d+)`, 'g');
-  
-  let match;
-  while ((match = pattern1.exec(normalized)) !== null) {
-    const surah1 = match[1].trim();
-    const start = parseInt(match[2], 10);
-    const surah2 = match[3].trim();
-    const end = parseInt(match[4], 10);
-    
-    const foundSurah1 = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah1.replace(/[أإآاةه]/g, ''));
-    const foundSurah2 = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah2.replace(/[أإآاةه]/g, ''));
-    
+  const maskMatched = (str: string, start: number, len: number): string => {
+    return str.slice(0, start) + " ".repeat(len) + str.slice(start + len);
+  };
+
+  const addRangeIfNew = (surah: string, start: number, end: number) => {
+    if (!ranges.some(r => r.surah === surah && r.start === start && r.end === end)) {
+      ranges.push({ surah, start, end });
+    }
+  };
+
+  // 1. Cross-surah pattern (supports both new colon-free and legacy colon formats):
+  // e.g. "من سورة النساء الآية 176 إلى سورة المائدة الآية 2"
+  // e.g. "من النساء: الآية 176 إلى المائدة: الآية 2"
+  // e.g. "سورة النساء: الآية 176 إلى سورة المائدة: الآية 2"
+  const crossSurahRegex = new RegExp(
+    `${surahPrefixes}${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}(?:\\s*:\\s*|\\s+)(?:من\\s+)?(?:الآية|الآيات)\\s*(\\d+)\\s*(?:إلى|الى|-)\\s*(?:سورة\\s+)?${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}(?:\\s*:\\s*|\\s+)(?:الآية|الآيات)\\s*(\\d+)`,
+    "g"
+  );
+
+  let match: RegExpExecArray | null;
+  const crossMatches: { index: number; len: number; s1: string; start: number; s2: string; end: number }[] = [];
+  while ((match = crossSurahRegex.exec(working)) !== null) {
+    crossMatches.push({
+      index: match.index,
+      len: match[0].length,
+      s1: match[1].trim(),
+      start: parseInt(match[2], 10),
+      s2: match[3].trim(),
+      end: parseInt(match[4], 10),
+    });
+  }
+  for (const m of crossMatches) {
+    const foundSurah1 = findSurahMeta(m.s1);
+    const foundSurah2 = findSurahMeta(m.s2);
     if (foundSurah1 && foundSurah2) {
-      const idx1 = SURAH_METADATAList.findIndex(s => s.name === foundSurah1.name);
-      const idx2 = SURAH_METADATAList.findIndex(s => s.name === foundSurah2.name);
-      
-      if (idx1 !== -1 && idx2 !== -1 && idx1 <= idx2) {
+      const idx1 = SURAH_METADATAList.indexOf(foundSurah1);
+      const idx2 = SURAH_METADATAList.indexOf(foundSurah2);
+      if (idx1 !== -1 && idx2 !== -1) {
         if (idx1 === idx2) {
-          ranges.push({ surah: foundSurah1.name, start, end });
-        } else {
-          ranges.push({ surah: foundSurah1.name, start, end: foundSurah1.endVerse });
+          addRangeIfNew(foundSurah1.name, Math.min(m.start, m.end), Math.max(m.start, m.end));
+        } else if (idx1 < idx2) {
+          addRangeIfNew(foundSurah1.name, m.start, foundSurah1.endVerse);
           for (let i = idx1 + 1; i < idx2; i++) {
-             ranges.push({ surah: SURAH_METADATAList[i].name, start: 1, end: SURAH_METADATAList[i].endVerse });
+            addRangeIfNew(SURAH_METADATAList[i].name, 1, SURAH_METADATAList[i].endVerse);
           }
-          ranges.push({ surah: foundSurah2.name, start: 1, end });
+          addRangeIfNew(foundSurah2.name, 1, m.end);
+        } else {
+          // Legacy descending string support
+          addRangeIfNew(foundSurah2.name, m.end, foundSurah2.endVerse);
+          for (let i = idx2 + 1; i < idx1; i++) {
+            addRangeIfNew(SURAH_METADATAList[i].name, 1, SURAH_METADATAList[i].endVerse);
+          }
+          addRangeIfNew(foundSurah1.name, 1, m.start);
         }
+        working = maskMatched(working, m.index, m.len);
       }
     }
   }
 
-  // 2. Match pattern: "سورة (الاسم): الآية (الرقم) إلى (الرقم)"
-  const pattern2 = new RegExp(`${surahPrefixes}(${surahNamesPattern}):\\s*(?:الآية|الآيات)\\s*(\\d+)\\s*(?:إلى|-)\\s*(\\d+)`, 'g');
-  while ((match = pattern2.exec(normalized)) !== null) {
-    const surah = match[1].trim();
-    const start = parseInt(match[2], 10);
-    const end = parseInt(match[3], 10);
-    
-    const foundSurah = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah.replace(/[أإآاةه]/g, ''));
+  // 2. Same-surah range pattern (supports "من الآية X إلى الآية Y", "الآية X إلى Y", "الآيات X-Y", with or without ":")
+  const sameSurahRangeRegex = new RegExp(
+    `${surahPrefixes}${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}(?:\\s*:\\s*|\\s+)(?:كاملة\\s+)?(?:من\\s+)?(?:الآية|الآيات)\\s*(\\d+)\\s*(?:إلى|الى|-)\\s*(?:(?:الآية|الآيات)\\s*)?(\\d+)`,
+    "g"
+  );
+  const sameRangeMatches: { index: number; len: number; s: string; start: number; end: number }[] = [];
+  while ((match = sameSurahRangeRegex.exec(working)) !== null) {
+    sameRangeMatches.push({
+      index: match.index,
+      len: match[0].length,
+      s: match[1].trim(),
+      start: parseInt(match[2], 10),
+      end: parseInt(match[3], 10),
+    });
+  }
+  for (const m of sameRangeMatches) {
+    const foundSurah = findSurahMeta(m.s);
     if (foundSurah) {
-      if (!ranges.some(r => r.surah === foundSurah.name && r.start === start && r.end === end)) {
-        ranges.push({ surah: foundSurah.name, start, end });
-      }
+      addRangeIfNew(foundSurah.name, Math.min(m.start, m.end), Math.max(m.start, m.end));
+      working = maskMatched(working, m.index, m.len);
     }
   }
 
-  // 3. Match pattern: "سورة (الاسم): الآية (الرقم)"
-  const pattern3 = new RegExp(`${surahPrefixes}(${surahNamesPattern}):\\s*(?:الآية|الآيات)\\s*(\\d+)`, 'g');
-  while ((match = pattern3.exec(normalized)) !== null) {
-    const surah = match[1].trim();
-    const verse = parseInt(match[2], 10);
-    
-    const foundSurah = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah.replace(/[أإآاةه]/g, ''));
+  // 3. Single verse pattern (supports "سورة النساء الآية 176", "النساء: الآية 176", "سورة الجمعة الآية 11")
+  const singleVerseRegex = new RegExp(
+    `${surahPrefixes}${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}(?:\\s*:\\s*|\\s+)(?:الآية|الآيات)\\s*(\\d+)`,
+    "g"
+  );
+  const singleMatches: { index: number; len: number; s: string; verse: number }[] = [];
+  while ((match = singleVerseRegex.exec(working)) !== null) {
+    singleMatches.push({
+      index: match.index,
+      len: match[0].length,
+      s: match[1].trim(),
+      verse: parseInt(match[2], 10),
+    });
+  }
+  for (const m of singleMatches) {
+    const foundSurah = findSurahMeta(m.s);
     if (foundSurah) {
-      const isCovered = ranges.some(r => r.surah === foundSurah.name && verse >= r.start && verse <= r.end);
+      const isCovered = ranges.some(r => r.surah === foundSurah.name && m.verse >= r.start && m.verse <= r.end);
       if (!isCovered) {
-        ranges.push({ surah: foundSurah.name, start: verse, end: verse });
+        addRangeIfNew(foundSurah.name, m.verse, m.verse);
       }
+      working = maskMatched(working, m.index, m.len);
     }
   }
 
-  // 4. Match pattern without colon: "سورة البلد الآيات 1-10" or "البلد الآيات 1 إلى 10"
-  const pattern4 = new RegExp(`${surahPrefixes}(${surahNamesPattern})\\s+(?:الآية|الآيات)\\s*(\\d+)\\s*(?:إلى|-)\\s*(\\d+)`, 'g');
-  while ((match = pattern4.exec(normalized)) !== null) {
-    const surah = match[1].trim();
-    const start = parseInt(match[2], 10);
-    const end = parseInt(match[3], 10);
-    const foundSurah = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah.replace(/[أإآاةه]/g, ''));
-    if (foundSurah) {
-      if (!ranges.some(r => r.surah === foundSurah.name && r.start === start && r.end === end)) {
-        ranges.push({ surah: foundSurah.name, start, end });
-      }
-    }
+  // 4. Full surah pattern: "سورة البلد كاملة"
+  const fullSurahRegex = new RegExp(
+    `${surahPrefixes}${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}\\s+كاملة`,
+    "g"
+  );
+  const fullMatches: { index: number; len: number; s: string }[] = [];
+  while ((match = fullSurahRegex.exec(working)) !== null) {
+    fullMatches.push({
+      index: match.index,
+      len: match[0].length,
+      s: match[1].trim(),
+    });
   }
-
-  // 5. Match pattern without colon single: "سورة البلد الآية 5"
-  const pattern5 = new RegExp(`${surahPrefixes}(${surahNamesPattern})\\s+(?:الآية|الآيات)\\s*(\\d+)`, 'g');
-  while ((match = pattern5.exec(normalized)) !== null) {
-    const surah = match[1].trim();
-    const verse = parseInt(match[2], 10);
-    const foundSurah = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah.replace(/[أإآاةه]/g, ''));
-    if (foundSurah) {
-      const isCovered = ranges.some(r => r.surah === foundSurah.name && verse >= r.start && verse <= r.end);
-      if (!isCovered) {
-        ranges.push({ surah: foundSurah.name, start: verse, end: verse });
-      }
-    }
-  }
-
-  // 6. Support "سورة البلد كاملة"
-  const pattern6 = new RegExp(`${surahPrefixes}(${surahNamesPattern})\\s+كاملة`, 'g');
-  while ((match = pattern6.exec(normalized)) !== null) {
-    const surah = match[1].trim();
-    const foundSurah = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah.replace(/[أإآاةه]/g, ''));
+  for (const m of fullMatches) {
+    const foundSurah = findSurahMeta(m.s);
     if (foundSurah) {
       if (!ranges.some(r => r.surah === foundSurah.name)) {
-        ranges.push({ surah: foundSurah.name, start: 1, end: foundSurah.endVerse });
+        addRangeIfNew(foundSurah.name, 1, foundSurah.endVerse);
       }
+      working = maskMatched(working, m.index, m.len);
     }
   }
 
-  // 7. Support "من سورة (الاسم1) إلى سورة (الاسم2)"
-  const pattern7 = new RegExp(`من\\s+(?:سورة\\s+)?(${surahNamesPattern})\\s+(?:إلى|الى|-)\\s+(?:سورة\\s+)?(${surahNamesPattern})`, 'g');
-  while ((match = pattern7.exec(normalized)) !== null) {
-    const surah1 = match[1].trim();
-    const surah2 = match[2].trim();
-    const foundSurah1 = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah1.replace(/[أإآاةه]/g, ''));
-    const foundSurah2 = SURAH_METADATAList.find(s => s.name.replace(/[أإآاةه]/g, '') === surah2.replace(/[أإآاةه]/g, ''));
+  // 5. Full surah range without ayah numbers: "من سورة العصر إلى سورة الفيل"
+  const fullSurahRangeRegex = new RegExp(
+    `من\\s+(?:سورة\\s+)?${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}\\s+(?:إلى|الى|-)\\s+(?:سورة\\s+)?${arBoundaryBefore}(${surahNamesPattern})${arBoundaryAfter}`,
+    "g"
+  );
+  while ((match = fullSurahRangeRegex.exec(working)) !== null) {
+    const foundSurah1 = findSurahMeta(match[1].trim());
+    const foundSurah2 = findSurahMeta(match[2].trim());
     if (foundSurah1 && foundSurah2) {
-      const idx1 = SURAH_METADATAList.findIndex(s => s.name === foundSurah1.name);
-      const idx2 = SURAH_METADATAList.findIndex(s => s.name === foundSurah2.name);
+      const idx1 = SURAH_METADATAList.indexOf(foundSurah1);
+      const idx2 = SURAH_METADATAList.indexOf(foundSurah2);
       if (idx1 !== -1 && idx2 !== -1) {
         const minIdx = Math.min(idx1, idx2);
         const maxIdx = Math.max(idx1, idx2);
         for (let i = minIdx; i <= maxIdx; i++) {
           const sMeta = SURAH_METADATAList[i];
           if (!ranges.some(r => r.surah === sMeta.name)) {
-            ranges.push({ surah: sMeta.name, start: 1, end: sMeta.endVerse });
+            addRangeIfNew(sMeta.name, 1, sMeta.endVerse);
           }
         }
       }

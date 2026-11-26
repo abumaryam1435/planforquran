@@ -1,12 +1,8 @@
 import { QURAN_QUARTERS } from './quranQuarters';
-import { getPageVerseSubset, VerseRange, SURAH_METADATAList } from './quranPageMapping';
+import { getPageVerseSubset, VerseRange, SURAH_METADATAList, formatVerseDescription } from './quranPageMapping';
 
 export function formatVerseDescForTitle(ranges: VerseRange[]): string {
-    return ranges.map(r => {
-        const surahName = r.surah.startsWith("سورة") ? r.surah.replace("سورة ", "") : r.surah;
-        if (r.start === r.end) return `${surahName}: الآية ${r.start}`;
-        return `${surahName}: الآية ${r.start} إلى ${r.end}`;
-    }).join("، و"); // Made the format identically match parseVerseRangesFromArabicText
+  return formatVerseDescription(ranges);
 }
 
 function getSurahNum(surahName: string): number {

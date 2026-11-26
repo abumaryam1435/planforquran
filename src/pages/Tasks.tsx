@@ -3,12 +3,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { saveProgress, savePlan } from '../db/dbSync';
-import { getTasksForDate, parsePlanDate } from '../utils/planGenerator';
+import { getTasksForDate, parsePlanDate, getReviewPlanCycleDays } from '../utils/planGenerator';
 import { Task, ProgressLog, TaskType } from '../types';
 import { useAudio } from '../context/AudioContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, Circle, RotateCcw, ChevronLeft, ChevronRight, Calendar, Info, Play, Pause, Loader2, Volume2, BookOpen, Sparkles, Heart, X, Eye, EyeOff, Square, Clock } from 'lucide-react';
-import { format, addDays, subDays, isSameDay, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, addMonths, subMonths, isToday } from 'date-fns';
+import { format, addDays, subDays, isSameDay, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, addMonths, subMonths, isToday, differenceInCalendarDays, startOfDay } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { clsx } from 'clsx';
 import { QuranViewer } from '../components/ui/QuranViewer';
@@ -19,6 +19,7 @@ import { usePreferences } from '../context/PreferencesContext';
 import { useUserData } from '../context/UserDataProvider';
 import { useCounterRotation } from '../hooks/useCounterRotation';
 import { getHijriDate } from '../utils/dateHelpers';
+import { cleanTaskGroupLabel } from '../utils/taskLabelHelpers';
 
 const getTaskColorType = (task: any, activePlan?: any): string => {
   if (task.type === 'dhikr') return 'dhikr';
@@ -310,18 +311,13 @@ export default function Tasks() {
     const maxSafety = 1000;
     let juzFinished = false;
 
-    if (activePlan.isFamiBiShawq) {
-      for (let day = 0; day < 70; day++) {
+    if (activePlan.isFamiBiShawq || activePlan.planType === 'review') {
+      const cycleDays = getReviewPlanCycleDays(activePlan);
+      const daysSinceStart = Math.max(0, differenceInCalendarDays(startOfDay(new Date()), currentDate));
+      const totalCalendarDays = Math.max(cycleDays, Math.min(365, daysSinceStart + Math.max(cycleDays, 70)));
+      for (let day = 0; day < totalCalendarDays; day++) {
         dates.push(new Date(currentDate));
         currentDate = addDays(currentDate, 1);
-      }
-    } else if (activePlan.planType === 'review') {
-      while (iterations < maxSafety) {
-        const tasks = getTasksForDate(currentDate, activePlan, []);
-        if (tasks.length === 0) break;
-        dates.push(new Date(currentDate));
-        currentDate = addDays(currentDate, 1);
-        iterations++;
       }
     } else if (activePlan.isSevenCastles) {
       for (let day = 0; day < 77; day++) {
@@ -775,37 +771,11 @@ export default function Tasks() {
     ? (currentTasks.filter(t => t.completed).length / currentTasks.length) * 100 
     : 0;
 
-  const getCleanGroupLabel = (title: string): string => {
-    let clean = title;
-    
-    // Dynamically split and remove action word prefix if it exists before any colon
-    if (clean.includes(':')) {
-      const parts = clean.split(':');
-      const prefix = parts[0];
-      // Only remove if the colon is NOT part of a verse description inside parentheses or if the prefix contains the action word explicitly at the very start
-      const actionWords = ['حفظ', 'تثبيت', 'مراجعة', 'تسميع', 'استماع', 'القلعة'];
-      if (!prefix.includes('(') && actionWords.some(w => prefix.includes(w))) {
-        clean = parts.slice(1).join(':').trim();
-      }
-    }
-
-    // Remove action prefixes and variations
-    clean = clean.replace(/^(?:تسميع تثبيت|تسميع التثبيت|استماع تثبيت|استماع التثبيت|تسميع تراكمي لـ|تسميع تراكمي|تسميع|تثبيت|حفظ الجديد|حفظ جديد|حفظ|استماع|مراجعة تراكمية لـ|مراجعة تراكمية|مراجعة)\s+/g, '');
-    
-    // Remove trailing " غيباً"
-    clean = clean.replace(/ غيباً$/g, '');
-
-    // Remove trailing repetition descriptions like " (3 مرات)" or " (5 مرات)" or " (1 مرات)"
-    clean = clean.replace(/\s*\(\d+\s*مرات\)/g, '');
-    
-    return clean.trim();
-  };
-
   const groupedTasks: { key: string, label: string, pages: number[] | undefined, tasks: Task[] }[] = [];
   currentTasks.forEach(task => {
     const partMatch = task.id.match(/-part\d+/);
     const partSuffix = partMatch ? partMatch[0] : "";
-    const initialLabel = getCleanGroupLabel(task.title);
+    const initialLabel = cleanTaskGroupLabel(task.title);
     const key = task.pages && task.pages.length > 0 
       ? 'group-' + task.pages.join(',') + '-' + initialLabel + partSuffix 
       : `task-${task.id}`;
@@ -1762,14 +1732,23 @@ export default function Tasks() {
                         end: endOfMonth(calendarMonth),
                       }).map(day => {
                         const dayStr = format(day, 'yyyy-MM-dd');
-                        const isPlanDay = planDates.some(pd => format(pd, 'yyyy-MM-dd') === dayStr);
+                        const isRepeatingReviewPlan = Boolean(activePlan?.isFamiBiShawq || activePlan?.planType === 'review');
+                        const planStartForCal = activePlan ? parsePlanDate(activePlan.startDate) : null;
+                        const reviewDiffDays = isRepeatingReviewPlan && planStartForCal
+                          ? differenceInCalendarDays(startOfDay(day), planStartForCal)
+                          : -1;
+                        const isPlanDay = isRepeatingReviewPlan
+                          ? reviewDiffDays >= 0
+                          : planDates.some(pd => format(pd, 'yyyy-MM-dd') === dayStr);
                         const log = allLogs?.find(l => l.date === dayStr);
                         const isTodayCell = isSameDay(day, new Date());
                         const isSelectedCell = isSameDay(day, selectedDate);
                         const isCompleted = log && log.tasks.length > 0 && log.tasks.every(t => t.completed);
                         const partiallyCompleted = log && log.tasks.some(t => t.completed) && !isCompleted;
 
-                        const planIndex = planDates.findIndex(pd => isSameDay(pd, day));
+                        const planIndex = isRepeatingReviewPlan
+                          ? reviewDiffDays
+                          : planDates.findIndex(pd => isSameDay(pd, day));
 
                         return (
                           <div key={day?.toString() || Math.random().toString()} className="flex flex-col items-center">
