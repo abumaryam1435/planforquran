@@ -4,7 +4,7 @@
  */
 
 import quranPagesMap from './quran_pages.json';
-import { SURAH_METADATAList, VerseRange } from './quranPageMapping';
+import { SURAH_METADATAList, VerseRange, normalizeSurahKey } from './quranPageMapping';
 
 export type AyahSegment = [
   number, // 0: surahNumber (1-114)
@@ -50,11 +50,8 @@ export const FRAME_LINE_HEIGHT = 96;
  * Maps surah name (Arabic) to surah number (1-114).
  */
 export function getSurahNumberByName(surahName: string): number {
-  const cleanName = surahName.replace(/^(سُورَةُ|سورة)\s+/, '').trim();
-  const foundIndex = SURAH_METADATAList.findIndex(s => {
-    const sClean = s.name.replace(/^(سُورَةُ|سورة)\s+/, '').trim();
-    return sClean === cleanName || s.name === surahName;
-  });
+  const cleanKey = normalizeSurahKey(surahName);
+  const foundIndex = SURAH_METADATAList.findIndex(s => normalizeSurahKey(s.name) === cleanKey);
   return foundIndex !== -1 ? foundIndex + 1 : 1;
 }
 

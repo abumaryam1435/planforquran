@@ -54,7 +54,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة البقرة",
     "ayah": 92,
     "startPage": 14,
-    "endPage": 17
+    "endPage": 16
   },
   {
     "number": 7,
@@ -70,7 +70,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة البقرة",
     "ayah": 124,
     "startPage": 19,
-    "endPage": 22
+    "endPage": 21
   },
   {
     "number": 9,
@@ -86,7 +86,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة البقرة",
     "ayah": 158,
     "startPage": 24,
-    "endPage": 27
+    "endPage": 26
   },
   {
     "number": 11,
@@ -102,7 +102,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة البقرة",
     "ayah": 189,
     "startPage": 29,
-    "endPage": 32
+    "endPage": 31
   },
   {
     "number": 13,
@@ -134,7 +134,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة البقرة",
     "ayah": 243,
     "startPage": 39,
-    "endPage": 42
+    "endPage": 41
   },
   {
     "number": 17,
@@ -158,7 +158,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة البقرة",
     "ayah": 272,
     "startPage": 46,
-    "endPage": 49
+    "endPage": 48
   },
   {
     "number": 20,
@@ -214,7 +214,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة آل عمران",
     "ayah": 113,
     "startPage": 64,
-    "endPage": 67
+    "endPage": 66
   },
   {
     "number": 27,
@@ -246,7 +246,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة آل عمران",
     "ayah": 186,
     "startPage": 74,
-    "endPage": 77
+    "endPage": 76
   },
   {
     "number": 31,
@@ -254,7 +254,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النساء",
     "ayah": 1,
     "startPage": 77,
-    "endPage": 79
+    "endPage": 78
   },
   {
     "number": 32,
@@ -262,7 +262,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النساء",
     "ayah": 12,
     "startPage": 79,
-    "endPage": 82
+    "endPage": 81
   },
   {
     "number": 33,
@@ -310,7 +310,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النساء",
     "ayah": 100,
     "startPage": 94,
-    "endPage": 97
+    "endPage": 96
   },
   {
     "number": 39,
@@ -318,7 +318,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النساء",
     "ayah": 114,
     "startPage": 97,
-    "endPage": 100
+    "endPage": 99
   },
   {
     "number": 40,
@@ -326,7 +326,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النساء",
     "ayah": 135,
     "startPage": 100,
-    "endPage": 102
+    "endPage": 101
   },
   {
     "number": 41,
@@ -334,7 +334,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النساء",
     "ayah": 148,
     "startPage": 102,
-    "endPage": 104
+    "endPage": 103
   },
   {
     "number": 42,
@@ -374,7 +374,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة المائدة",
     "ayah": 41,
     "startPage": 114,
-    "endPage": 117
+    "endPage": 116
   },
   {
     "number": 47,
@@ -406,7 +406,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة المائدة",
     "ayah": 97,
     "startPage": 124,
-    "endPage": 126
+    "endPage": 125
   },
   {
     "number": 51,
@@ -422,7 +422,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنعام",
     "ayah": 13,
     "startPage": 129,
-    "endPage": 132
+    "endPage": 131
   },
   {
     "number": 53,
@@ -438,7 +438,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنعام",
     "ayah": 59,
     "startPage": 134,
-    "endPage": 137
+    "endPage": 136
   },
   {
     "number": 55,
@@ -446,7 +446,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنعام",
     "ayah": 74,
     "startPage": 137,
-    "endPage": 140
+    "endPage": 139
   },
   {
     "number": 56,
@@ -454,7 +454,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنعام",
     "ayah": 95,
     "startPage": 140,
-    "endPage": 142
+    "endPage": 141
   },
   {
     "number": 57,
@@ -486,7 +486,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنعام",
     "ayah": 151,
     "startPage": 148,
-    "endPage": 151
+    "endPage": 150
   },
   {
     "number": 61,
@@ -494,7 +494,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأعراف",
     "ayah": 1,
     "startPage": 151,
-    "endPage": 154
+    "endPage": 153
   },
   {
     "number": 62,
@@ -518,7 +518,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأعراف",
     "ayah": 65,
     "startPage": 158,
-    "endPage": 162
+    "endPage": 161
   },
   {
     "number": 65,
@@ -542,7 +542,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأعراف",
     "ayah": 142,
     "startPage": 167,
-    "endPage": 170
+    "endPage": 169
   },
   {
     "number": 68,
@@ -550,7 +550,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأعراف",
     "ayah": 156,
     "startPage": 170,
-    "endPage": 173
+    "endPage": 172
   },
   {
     "number": 69,
@@ -566,7 +566,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأعراف",
     "ayah": 189,
     "startPage": 175,
-    "endPage": 177
+    "endPage": 176
   },
   {
     "number": 71,
@@ -582,7 +582,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنفال",
     "ayah": 22,
     "startPage": 179,
-    "endPage": 182
+    "endPage": 181
   },
   {
     "number": 73,
@@ -598,7 +598,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنفال",
     "ayah": 61,
     "startPage": 184,
-    "endPage": 187
+    "endPage": 186
   },
   {
     "number": 75,
@@ -678,7 +678,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة يونس",
     "ayah": 11,
     "startPage": 209,
-    "endPage": 212
+    "endPage": 211
   },
   {
     "number": 85,
@@ -694,7 +694,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة يونس",
     "ayah": 53,
     "startPage": 214,
-    "endPage": 217
+    "endPage": 216
   },
   {
     "number": 87,
@@ -710,7 +710,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة يونس",
     "ayah": 90,
     "startPage": 219,
-    "endPage": 222
+    "endPage": 221
   },
   {
     "number": 89,
@@ -774,7 +774,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة يوسف",
     "ayah": 30,
     "startPage": 238,
-    "endPage": 242
+    "endPage": 241
   },
   {
     "number": 97,
@@ -806,7 +806,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الرعد",
     "ayah": 5,
     "startPage": 249,
-    "endPage": 252
+    "endPage": 251
   },
   {
     "number": 101,
@@ -814,7 +814,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الرعد",
     "ayah": 19,
     "startPage": 252,
-    "endPage": 254
+    "endPage": 253
   },
   {
     "number": 102,
@@ -838,7 +838,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة إبراهيم",
     "ayah": 28,
     "startPage": 259,
-    "endPage": 262
+    "endPage": 261
   },
   {
     "number": 105,
@@ -894,7 +894,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النحل",
     "ayah": 90,
     "startPage": 277,
-    "endPage": 280
+    "endPage": 279
   },
   {
     "number": 112,
@@ -902,7 +902,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النحل",
     "ayah": 111,
     "startPage": 280,
-    "endPage": 282
+    "endPage": 281
   },
   {
     "number": 113,
@@ -918,7 +918,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الإسراء",
     "ayah": 23,
     "startPage": 284,
-    "endPage": 287
+    "endPage": 286
   },
   {
     "number": 115,
@@ -966,7 +966,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الكهف",
     "ayah": 51,
     "startPage": 299,
-    "endPage": 302
+    "endPage": 301
   },
   {
     "number": 121,
@@ -1030,7 +1030,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة طه",
     "ayah": 111,
     "startPage": 319,
-    "endPage": 322
+    "endPage": 321
   },
   {
     "number": 129,
@@ -1062,7 +1062,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأنبياء",
     "ayah": 83,
     "startPage": 329,
-    "endPage": 332
+    "endPage": 331
   },
   {
     "number": 133,
@@ -1094,7 +1094,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الحج",
     "ayah": 60,
     "startPage": 339,
-    "endPage": 342
+    "endPage": 341
   },
   {
     "number": 137,
@@ -1110,7 +1110,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة المؤمنون",
     "ayah": 36,
     "startPage": 344,
-    "endPage": 347
+    "endPage": 346
   },
   {
     "number": 139,
@@ -1118,7 +1118,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة المؤمنون",
     "ayah": 75,
     "startPage": 347,
-    "endPage": 350
+    "endPage": 349
   },
   {
     "number": 140,
@@ -1126,7 +1126,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النور",
     "ayah": 1,
     "startPage": 350,
-    "endPage": 352
+    "endPage": 351
   },
   {
     "number": 141,
@@ -1158,7 +1158,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الفرقان",
     "ayah": 1,
     "startPage": 359,
-    "endPage": 362
+    "endPage": 361
   },
   {
     "number": 145,
@@ -1174,7 +1174,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الفرقان",
     "ayah": 53,
     "startPage": 364,
-    "endPage": 367
+    "endPage": 366
   },
   {
     "number": 147,
@@ -1206,7 +1206,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الشعراء",
     "ayah": 181,
     "startPage": 374,
-    "endPage": 377
+    "endPage": 376
   },
   {
     "number": 151,
@@ -1222,7 +1222,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النمل",
     "ayah": 27,
     "startPage": 379,
-    "endPage": 382
+    "endPage": 381
   },
   {
     "number": 153,
@@ -1246,7 +1246,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة القصص",
     "ayah": 12,
     "startPage": 386,
-    "endPage": 389
+    "endPage": 388
   },
   {
     "number": 156,
@@ -1254,7 +1254,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة القصص",
     "ayah": 29,
     "startPage": 389,
-    "endPage": 392
+    "endPage": 391
   },
   {
     "number": 157,
@@ -1286,7 +1286,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة العنكبوت",
     "ayah": 26,
     "startPage": 399,
-    "endPage": 402
+    "endPage": 401
   },
   {
     "number": 161,
@@ -1334,7 +1334,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة السجدة",
     "ayah": 11,
     "startPage": 415,
-    "endPage": 418
+    "endPage": 417
   },
   {
     "number": 167,
@@ -1350,7 +1350,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأحزاب",
     "ayah": 18,
     "startPage": 420,
-    "endPage": 422
+    "endPage": 421
   },
   {
     "number": 169,
@@ -1358,7 +1358,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأحزاب",
     "ayah": 31,
     "startPage": 422,
-    "endPage": 425
+    "endPage": 424
   },
   {
     "number": 170,
@@ -1414,7 +1414,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة فاطر",
     "ayah": 41,
     "startPage": 439,
-    "endPage": 442
+    "endPage": 441
   },
   {
     "number": 177,
@@ -1478,7 +1478,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الزمر",
     "ayah": 8,
     "startPage": 459,
-    "endPage": 462
+    "endPage": 461
   },
   {
     "number": 185,
@@ -1510,7 +1510,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة غافر",
     "ayah": 21,
     "startPage": 469,
-    "endPage": 472
+    "endPage": 471
   },
   {
     "number": 189,
@@ -1542,7 +1542,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة فصلت",
     "ayah": 25,
     "startPage": 479,
-    "endPage": 482
+    "endPage": 481
   },
   {
     "number": 193,
@@ -1614,7 +1614,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الأحقاف",
     "ayah": 1,
     "startPage": 502,
-    "endPage": 505
+    "endPage": 504
   },
   {
     "number": 202,
@@ -1670,7 +1670,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة ق",
     "ayah": 27,
     "startPage": 519,
-    "endPage": 522
+    "endPage": 521
   },
   {
     "number": 209,
@@ -1734,7 +1734,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الحديد",
     "ayah": 16,
     "startPage": 539,
-    "endPage": 542
+    "endPage": 541
   },
   {
     "number": 217,
@@ -1766,7 +1766,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الممتحنة",
     "ayah": 7,
     "startPage": 550,
-    "endPage": 553
+    "endPage": 552
   },
   {
     "number": 221,
@@ -1782,7 +1782,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة المنافقون",
     "ayah": 4,
     "startPage": 554,
-    "endPage": 558
+    "endPage": 557
   },
   {
     "number": 223,
@@ -1790,7 +1790,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الطلاق",
     "ayah": 1,
     "startPage": 558,
-    "endPage": 560
+    "endPage": 559
   },
   {
     "number": 224,
@@ -1798,7 +1798,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة التحريم",
     "ayah": 1,
     "startPage": 560,
-    "endPage": 562
+    "endPage": 561
   },
   {
     "number": 225,
@@ -1830,7 +1830,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة المعارج",
     "ayah": 19,
     "startPage": 569,
-    "endPage": 572
+    "endPage": 571
   },
   {
     "number": 229,
@@ -1838,7 +1838,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الجن",
     "ayah": 1,
     "startPage": 572,
-    "endPage": 575
+    "endPage": 574
   },
   {
     "number": 230,
@@ -1862,7 +1862,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة الإنسان",
     "ayah": 19,
     "startPage": 579,
-    "endPage": 582
+    "endPage": 581
   },
   {
     "number": 233,
@@ -1870,7 +1870,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة النبأ",
     "ayah": 1,
     "startPage": 582,
-    "endPage": 585
+    "endPage": 584
   },
   {
     "number": 234,
@@ -1878,7 +1878,7 @@ export const QURAN_QUARTERS: QuranQuarter[] = [
     "surahName": "سورة عبس",
     "ayah": 1,
     "startPage": 585,
-    "endPage": 587
+    "endPage": 586
   },
   {
     "number": 235,

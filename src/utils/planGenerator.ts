@@ -2,7 +2,7 @@ import { addDays, format, startOfDay, getDay, isAfter, isSameDay, differenceInCa
 import { DailyAmount, Task, TaskType, QuranPlan, ProgressLog, ReviewTrack } from '../types';
 import { getSplitPartsForPage, formatVerseDescForTitle } from './pageSplitter';
 import { QURAN_QUARTERS } from './quranQuarters';
-import { getPageVerseDescription, getVerseRangeForPage, formatVerseDescription, getPageVerseSubset, getVerseSubsetFromRanges, getVerseRangesForQuarter, PageSection, SURAH_METADATAList, parseVerseRangesFromArabicText, parseJuzsFromText, getVerseRangesForJuzs } from './quranPageMapping';
+import { getPageVerseDescription, getVerseRangeForPage, formatVerseDescription, getPageVerseSubset, getVerseSubsetFromRanges, getVerseRangesForQuarter, getVerseRangesForQuarters, getExactPagesForVerseRanges, intersectVerseRangesWithPage, mergeContiguousVerseRanges, PageSection, SURAH_METADATAList, parseVerseRangesFromArabicText, parseJuzsFromText, getVerseRangesForJuzs } from './quranPageMapping';
 
 export const parsePlanDate = (dateStr: string | Date | undefined): Date => {
   if (!dateStr) return startOfDay(new Date());
@@ -1505,37 +1505,48 @@ const generateReviewTaskForTrack = (
     }
   }
 
+  let reviewVerseRanges: VerseRange[] | undefined = undefined;
+
   if (reviewAmountType !== 'pages') {
-    juzList.forEach(juz => {
-      const range = JUZ_PAGES[juz];
-      if (range) {
-        for (let p = range.start; p <= range.end; p++) {
-          if (isSpecific) {
-            if (reviewPages.includes(p)) {
+    const juzRanges = getVerseRangesForJuzs(juzList);
+    const useExactJuzRanges = juzRanges.length > 0 && (!isSpecific || (track.selectedReviewJuzs && track.selectedReviewJuzs.length > 0));
+
+    if (useExactJuzRanges) {
+      const exactPages = getExactPagesForVerseRanges(juzRanges);
+      reviewPagesToAssign.push(...exactPages);
+      reviewVerseRanges = juzRanges;
+    } else {
+      juzList.forEach(juz => {
+        const range = JUZ_PAGES[juz];
+        if (range) {
+          for (let p = range.start; p <= range.end; p++) {
+            if (isSpecific) {
+              if (reviewPages.includes(p) && !reviewPagesToAssign.includes(p)) {
+                reviewPagesToAssign.push(p);
+              }
+            } else if (!reviewPagesToAssign.includes(p)) {
               reviewPagesToAssign.push(p);
             }
-          } else {
-            reviewPagesToAssign.push(p);
           }
         }
+      });
+      if (juzRanges.length > 0 && reviewPagesToAssign.length > 0) {
+        const clipped: VerseRange[] = [];
+        reviewPagesToAssign.forEach(p => {
+          clipped.push(...intersectVerseRangesWithPage(p, juzRanges));
+        });
+        if (clipped.length > 0) {
+          reviewVerseRanges = mergeContiguousVerseRanges(clipped);
+        }
       }
-    });
-    
+    }
+
     if (reviewPagesToAssign.length > 0) {
-      const juzRanges = getVerseRangesForJuzs(juzList);
-      if (juzRanges.length > 0 && (!isSpecific || (track.selectedReviewJuzs && track.selectedReviewJuzs.length > 0))) {
+      if (reviewVerseRanges && reviewVerseRanges.length > 0) {
         const minPage = Math.min(...reviewPagesToAssign);
         const maxPage = Math.max(...reviewPagesToAssign);
         const pageStr = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage}-${maxPage}`;
-        
-        const first = juzRanges[0];
-        const last = juzRanges[juzRanges.length - 1];
-        const firstSurah = first.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
-        const lastSurah = last.surah.replace(/^(?:سورة|سُورَةُ)\s+/, "").trim();
-        const verseDesc = firstSurah === lastSurah
-          ? (first.start === last.end ? `سورة ${firstSurah} الآية ${first.start}` : `سورة ${firstSurah} من الآية ${first.start} إلى الآية ${last.end}`)
-          : `من سورة ${firstSurah} الآية ${first.start} إلى سورة ${lastSurah} الآية ${last.end}`;
-        
+        const verseDesc = formatVerseDescription(reviewVerseRanges);
         reviewTitle += ` (${pageStr} (${verseDesc}))`;
       } else {
         const formattedPages = formatDetailedPages(reviewPagesToAssign, undefined, undefined, true, undefined, plan);
@@ -1552,6 +1563,7 @@ const generateReviewTaskForTrack = (
     targetCount: 1,
     currentCount: 0,
     pages: reviewPagesToAssign,
+    verseRanges: reviewVerseRanges,
     trackIndex: trackIndex,
   };
 };
@@ -1859,6 +1871,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
   const totalQuranPages = 604;
   
   const fixationPages: number[] = [];
+  let fixationVerseRanges: VerseRange[] = [];
   let detailedQuarterLabel = "";
   let todayQuartersList: number[] = [];
   let todayQuartersToReview: typeof QURAN_QUARTERS = [];
@@ -1907,13 +1920,24 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
           const quartersToReview = specificQuarters.slice(startQIdx, endQIdx);
           todayQuartersToReview = quartersToReview;
           todayQuartersList = quartersToReview.map(q => q.number);
-          
-          for (const q of quartersToReview) {
-            for (let p = Math.max(2, q.startPage); p <= q.endPage && p <= 604; p++) {
+
+          const rawRanges = getVerseRangesForQuarters(todayQuartersList);
+          const exactQuarterPages = getExactPagesForVerseRanges(rawRanges);
+
+          if (targetJuzs && targetJuzs.length > 0) {
+            fixationPages.push(...exactQuarterPages);
+            fixationVerseRanges = rawRanges;
+          } else {
+            for (const p of exactQuarterPages) {
               if (baseFixationPages.includes(p) && !fixationPages.includes(p)) {
                 fixationPages.push(p);
               }
             }
+            const clipped: VerseRange[] = [];
+            for (const p of fixationPages) {
+              clipped.push(...intersectVerseRangesWithPage(p, rawRanges));
+            }
+            fixationVerseRanges = mergeContiguousVerseRanges(clipped);
           }
           
           const firstQuarter = quartersToReview[0];
@@ -1954,12 +1978,9 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         todayQuartersToReview = quartersToReview;
         todayQuartersList = quartersToReview.map(q => q.number);
         
-        // Determine exact pages
-        for (const q of quartersToReview) {
-          for (let p = Math.max(2, q.startPage); p <= q.endPage && p <= 604; p++) {
-            if (!fixationPages.includes(p)) fixationPages.push(p);
-          }
-        }
+        // Determine exact verse ranges and exact pages (no extra pages, no missing page 1)
+        fixationVerseRanges = getVerseRangesForQuarters(todayQuartersList);
+        fixationPages.push(...getExactPagesForVerseRanges(fixationVerseRanges));
         
         const firstQuarter = quartersToReview[0];
         const qNum = firstQuarter.number;
@@ -2061,57 +2082,12 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
   const fixationPrefix = getFixationPrefix(plan.fixationAmountType || 'hizb');
   
   let fixationDetailedText = "";
-  if (quartersPerDay > 0 && fixationPages.length > 0) {
-    const quartersToReview = todayQuartersToReview;
-
-    if (quartersToReview.length > 0) {
-      const firstQuarter = quartersToReview[0];
-      const lastQuarter = quartersToReview[quartersToReview.length - 1];
-      const firstQIdx = QURAN_QUARTERS.findIndex(q => q.number === firstQuarter.number);
-      const lastQIdx = QURAN_QUARTERS.findIndex(q => q.number === lastQuarter.number);
-      
-      const startSurah = firstQuarter.surahName.replace("سُورَةُ ", "").replace("سورة ", "");
-      const startVerse = firstQuarter.ayah;
-      
-      const getQuarterEnd = (qIdx: number) => {
-        if (qIdx >= 239) {
-          return { surahName: "الناس", surahNum: 114, ayah: 6 };
-        }
-        const nextQ = QURAN_QUARTERS[qIdx + 1];
-        const currQ = QURAN_QUARTERS[qIdx];
-        if (nextQ.surahNum === currQ.surahNum) {
-          return { surahName: currQ.surahName, surahNum: currQ.surahNum, ayah: nextQ.ayah - 1 };
-        } else {
-          if (nextQ.ayah > 1) {
-            return { surahName: nextQ.surahName, surahNum: nextQ.surahNum, ayah: nextQ.ayah - 1 };
-          } else {
-            const endSurahNum = nextQ.surahNum - 1;
-            const endSurahMeta = SURAH_METADATAList[endSurahNum - 1];
-            return { 
-              surahName: endSurahMeta ? endSurahMeta.name : `سورة ${endSurahNum}`, 
-              surahNum: endSurahNum, 
-              ayah: endSurahMeta ? endSurahMeta.endVerse : 1 
-            };
-          }
-        }
-      };
-      
-      const endQ = getQuarterEnd(lastQIdx);
-      const endSurah = endQ.surahName.replace("سُورَةُ ", "").replace("سورة ", "");
-      const endVerse = endQ.ayah;
-      
-      const minPage = Math.min(...fixationPages);
-      const maxPage = Math.max(...fixationPages);
-      const pageStr = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage}-${maxPage}`;
-      
-      const theologicalDesc = startSurah === endSurah
-        ? (startVerse === endVerse ? `سورة ${startSurah} الآية ${startVerse}` : `سورة ${startSurah} من الآية ${startVerse} إلى الآية ${endVerse}`)
-        : `من سورة ${startSurah} الآية ${startVerse} إلى سورة ${endSurah} الآية ${endVerse}`;
-        
-      fixationDetailedText = `${pageStr} (${theologicalDesc})`;
-    } else {
-      fixationDetailedText = fixationPages.length > 0 ? formatDetailedPages(fixationPages, undefined, undefined, true, undefined, plan) : "";
-    }
+  if (quartersPerDay > 0 && fixationPages.length > 0 && fixationVerseRanges.length > 0) {
+    const minPage = Math.min(...fixationPages);
+    const maxPage = Math.max(...fixationPages);
+    const pageStr = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage}-${maxPage}`;
+    const theologicalDesc = formatVerseDescription(fixationVerseRanges);
+    fixationDetailedText = `${pageStr} (${theologicalDesc})`;
   } else {
     fixationDetailedText = fixationPages.length > 0 ? formatDetailedPages(fixationPages, undefined, undefined, true, undefined, plan) : "";
   }
@@ -2123,7 +2099,12 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
       const allParts = getSplitPartsForPage(page);
       
       if (allParts.length <= 1) {
-        const pageText = formatDetailedPages([page], undefined, undefined, false, undefined, plan);
+        const pageVerseRanges = fixationVerseRanges.length > 0
+          ? intersectVerseRangesWithPage(page, fixationVerseRanges)
+          : getVerseRangeForPage(page);
+        const pageText = pageVerseRanges.length > 0
+          ? `صفحة ${page} (${formatVerseDescription(pageVerseRanges)})`
+          : formatDetailedPages([page], undefined, undefined, false, undefined, plan);
         if (plan.includeFixation !== false) {
           tasks.push({
             id: `fix-${format(targetDate, 'yyyyMMdd')}-p${page}`,
@@ -2133,6 +2114,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
             targetCount: plan.fixationRepetitions || 4,
             currentCount: 0,
             pages: [page],
+            verseRanges: pageVerseRanges.length > 0 ? pageVerseRanges : undefined,
           });
         }
         if (plan.includeRecitation) {
@@ -2144,6 +2126,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
             targetCount: 1,
             currentCount: 0,
             pages: [page],
+            verseRanges: pageVerseRanges.length > 0 ? pageVerseRanges : undefined,
           });
         }
         if (plan.includeListening) {
@@ -2155,6 +2138,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
             targetCount: 1,
             currentCount: 0,
             pages: [page],
+            verseRanges: pageVerseRanges.length > 0 ? pageVerseRanges : undefined,
           });
         }
       } else {
@@ -2179,6 +2163,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
               targetCount: plan.fixationRepetitions || 4,
               currentCount: 0,
               pages: [page],
+              verseRanges: part,
             });
           }
           if (plan.includeRecitation) {
@@ -2190,6 +2175,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
               targetCount: 1,
               currentCount: 0,
               pages: [page],
+              verseRanges: part,
             });
           }
           if (plan.includeListening) {
@@ -2201,12 +2187,14 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
               targetCount: 1,
               currentCount: 0,
               pages: [page],
+              verseRanges: part,
             });
           }
         });
       }
     });
   } else {
+    const exactFixRanges = fixationVerseRanges.length > 0 ? fixationVerseRanges : undefined;
     if (plan.includeFixation !== false) {
       tasks.push({
         id: `fix-${format(targetDate, 'yyyyMMdd')}`,
@@ -2216,6 +2204,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         targetCount: plan.fixationRepetitions || 4,
         currentCount: 0,
         pages: fixationPages,
+        verseRanges: exactFixRanges,
       });
     }
 
@@ -2228,6 +2217,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         targetCount: 1,
         currentCount: 0,
         pages: fixationPages,
+        verseRanges: exactFixRanges,
       });
     }
     
@@ -2240,6 +2230,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         targetCount: 1,
         currentCount: 0,
         pages: fixationPages,
+        verseRanges: exactFixRanges,
       });
     }
   }

@@ -389,8 +389,8 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     
     setPlayingTaskId(task.id);
     setIsLoadingAudio(true);
-    const ayahs = await fetchActiveAyahsForTask(task.pages, task.title);
     const t = task as any;
+    const ayahs = await fetchActiveAyahsForTask(task.pages, task.title, t.verseRanges);
     let finalAyahs = ayahs;
     if (t.selectedVerses && t.selectedVerses.length > 0) {
       finalAyahs = ayahs.filter(a => 

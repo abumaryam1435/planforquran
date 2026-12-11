@@ -470,7 +470,7 @@ export default function Tasks() {
 
   // Viewer State
   const [viewerOpen, setViewerOpen] = useState(false);
-  const [viewerContext, setViewerContext] = useState<{pages: number[], title: string} | null>(null);
+  const [viewerContext, setViewerContext] = useState<{ pages: number[]; title: string; verseRanges?: { surah: string; start: number; end: number }[] } | null>(null);
   const [showOverallProgress, setShowOverallProgress] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('show_overall_progress') !== 'false';
@@ -480,10 +480,10 @@ export default function Tasks() {
 
   const counterRotationStyle = useCounterRotation(!!activeTasbihTask);
 
-  const openViewer = (e: React.MouseEvent, pages: number[], title: string) => {
+  const openViewer = (e: React.MouseEvent, pages: number[], title: string, verseRanges?: { surah: string; start: number; end: number }[]) => {
      e.stopPropagation();
      if (!pages || pages.length === 0) return;
-     setViewerContext({ pages, title });
+     setViewerContext({ pages, title, verseRanges });
      setViewerOpen(true);
   };
 
@@ -999,7 +999,7 @@ export default function Tasks() {
                                   e.stopPropagation(); 
                                   const willStartPlaying = !(isTaskPlaying && isPlaying);
                                   playPages(e, task); 
-                                  if (willStartPlaying) openViewer(e, task.pages || group.pages || [], task.title);
+                                  if (willStartPlaying) openViewer(e, task.pages || group.pages || [], task.title, task.verseRanges);
                                 }}
                                 className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors flex items-center justify-center"
                               >
@@ -1014,7 +1014,7 @@ export default function Tasks() {
                             )}
                             {group.pages && group.pages.length > 0 && (
                               <button 
-                                onClick={(e) => { e.stopPropagation(); openViewer(e, group.pages!, task.title); }}
+                                onClick={(e) => { e.stopPropagation(); openViewer(e, task.pages || group.pages!, task.title, task.verseRanges); }}
                                 className={clsx(
                                   "p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-all flex items-center justify-center gap-1 text-[11px] font-bold font-sans",
                                   (task.type === 'review' || task.type === 'fixation')
@@ -1264,7 +1264,7 @@ export default function Tasks() {
                             e.stopPropagation(); 
                             const willStartPlaying = !(playingTaskId === audioTargetTask.id && isPlaying);
                             playPages(e, audioTargetTask); 
-                            if (willStartPlaying) openViewer(e, audioTargetTask.pages || group.pages || [], audioTargetTask.title);
+                            if (willStartPlaying) openViewer(e, audioTargetTask.pages || group.pages || [], audioTargetTask.title, audioTargetTask.verseRanges);
                           }}
                            className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors flex items-center justify-center"
                          >
@@ -1279,7 +1279,10 @@ export default function Tasks() {
                        )}
                        {group.pages && group.pages.length > 0 && (
                          <button 
-                           onClick={(e) => openViewer(e, group.pages!, group.label)}
+                           onClick={(e) => {
+                             const groupVerseRanges = group.tasks.find(t => t.verseRanges && t.verseRanges.length > 0)?.verseRanges;
+                             openViewer(e, group.pages!, group.label, groupVerseRanges);
+                           }}
                            className={clsx(
                              "p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-all flex items-center justify-center gap-1 text-[11px] font-bold font-sans",
                              group.tasks.some(t => t.type === 'review' || t.type === 'fixation')
@@ -1618,7 +1621,8 @@ export default function Tasks() {
             isOpen={viewerOpen} 
             onClose={() => setViewerOpen(false)} 
             pages={viewerContext.pages} 
-            taskTitle={viewerContext.title} 
+            taskTitle={viewerContext.title}
+            verseRanges={viewerContext.verseRanges}
           />
         )}
       </AnimatePresence>

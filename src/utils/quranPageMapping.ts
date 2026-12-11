@@ -144,13 +144,18 @@ export function getVerseRangeForPage(pageNumber: number): VerseRange[] {
   return [{ surah: "البقرة", start: 1, end: 1 }];
 }
 
-function normalizeSurahKey(name: string): string {
+export function normalizeSurahKey(name: string): string {
   return name
-    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[\u0617-\u061A\u064B-\u065F\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED\u0670]/g, "")
+    .replace(/\u0640/g, "")
     .replace(/^(?:سورة|سوره)\s+/u, "")
     .replace(/[أإآٱ]/g, "ا")
     .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
+    .replace(/[ىي]/g, "ي")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .replace(/ء/g, "")
+    .replace(/\uFEFF/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -742,40 +747,146 @@ export function getVerseRangesForQuarter(qNum: number): VerseRange[] {
   return qRanges;
 }
 
-export function getVerseRangesForJuzs(juzs: number[]): VerseRange[] {
+export function mergeContiguousVerseRanges(ranges: VerseRange[]): VerseRange[] {
+  if (ranges.length <= 1) return ranges.map(r => ({ ...r }));
+  const merged: VerseRange[] = [];
+  for (const r of ranges) {
+    const cleanSurah = r.surah.replace(/^(?:سُورَةُ|سورة)\s+/, '').trim();
+    const last = merged[merged.length - 1];
+    if (last && normalizeSurahKey(last.surah) === normalizeSurahKey(cleanSurah) && r.start <= last.end + 1 && r.end >= last.start - 1) {
+      last.start = Math.min(last.start, r.start);
+      last.end = Math.max(last.end, r.end);
+    } else {
+      merged.push({ surah: cleanSurah, start: r.start, end: r.end });
+    }
+  }
+  return merged;
+}
+
+export function getVerseRangesForQuarters(quarterNumbers: number[]): VerseRange[] {
   const allRanges: VerseRange[] = [];
+  quarterNumbers.forEach(q => {
+    allRanges.push(...getVerseRangesForQuarter(q));
+  });
+  return mergeContiguousVerseRanges(allRanges);
+}
+
+export function intersectVerseRangesWithPage(pageNumber: number, ranges: VerseRange[]): VerseRange[] {
+  if (!ranges || ranges.length === 0) return [];
+  const pageRanges = getVerseRangeForPage(pageNumber);
+  if (pageRanges.length === 0) return [];
+
+  const overlaps: VerseRange[] = [];
+  for (const pr of pageRanges) {
+    const prKey = normalizeSurahKey(pr.surah);
+    for (const r of ranges) {
+      const rKey = typeof r.surah === 'number' || /^\d+$/.test(String(r.surah))
+        ? normalizeSurahKey(SURAH_METADATAList[Number(r.surah) - 1]?.name || '')
+        : normalizeSurahKey(String(r.surah));
+      if (prKey && rKey && prKey === rKey) {
+        const overlapStart = Math.max(pr.start, r.start);
+        const overlapEnd = Math.min(pr.end, r.end);
+        if (overlapStart <= overlapEnd) {
+          overlaps.push({ surah: pr.surah, start: overlapStart, end: overlapEnd });
+        }
+      }
+    }
+  }
+  return mergeContiguousVerseRanges(overlaps);
+}
+
+export function getExactPagesForVerseRanges(ranges: VerseRange[]): number[] {
+  if (!ranges || ranges.length === 0) return [];
+  const pages: number[] = [];
+  for (let p = 1; p <= 604; p++) {
+    if (intersectVerseRangesWithPage(p, ranges).length > 0) {
+      pages.push(p);
+    }
+  }
+  return pages;
+}
+
+export function getVerseRangesForJuzs(juzs: number[]): VerseRange[] {
+  const quarterNums: number[] = [];
   juzs.forEach(j => {
     const startQ = (j - 1) * 8 + 1;
     const endQ = j * 8;
     for (let q = startQ; q <= endQ; q++) {
-      allRanges.push(...getVerseRangesForQuarter(q));
+      quarterNums.push(q);
     }
   });
-  return allRanges;
+  return getVerseRangesForQuarters(quarterNums);
+}
+
+function parseHizbOrHalfHizbFromText(text: string): number[] | null {
+  const arabicToEnglishMap: Record<string, string> = {
+    '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9'
+  };
+  const normalized = text
+    .replace(/[٠-٩]/g, d => arabicToEnglishMap[d] || d)
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  // Skip if quarter-of-hizb is mentioned (handled by parseQuarterAndHizbFromText)
+  if (/(?:الربع|ربع)\s+(?:الأول|الاول|الثاني|الثانى|الثالث|الرابع|أول|اول|ثاني|ثانى|ثالث|رابع|[1-4])/.test(normalized)) {
+    return null;
+  }
+
+  let hizb = 0;
+  const numMatch = /(?:الحزب|حزب)\s*(\d+)/.exec(normalized);
+  if (numMatch) {
+    hizb = parseInt(numMatch[1], 10);
+  } else {
+    const verbalMatch = /(?:الحزب|حزب)\s+([^\s]+(?:\s+[^\s]+)?)/.exec(normalized);
+    if (verbalMatch) {
+      const val = verbalMatch[1].trim();
+      for (const [key, num] of Object.entries(ARABIC_NUM_MAP)) {
+        if (val === key || val.startsWith(key)) {
+          hizb = num;
+          break;
+        }
+      }
+    }
+  }
+
+  if (hizb < 1 || hizb > 60) return null;
+
+  const baseQ = (hizb - 1) * 4;
+  if (normalized.includes("النصف الأول") || normalized.includes("النصف الاول") || normalized.includes("نصف أول") || normalized.includes("نصف اول")) {
+    return [baseQ + 1, baseQ + 2];
+  }
+  if (normalized.includes("النصف الثاني") || normalized.includes("النصف الثانى") || normalized.includes("نصف ثاني") || normalized.includes("نصف ثانى")) {
+    return [baseQ + 3, baseQ + 4];
+  }
+  return [baseQ + 1, baseQ + 2, baseQ + 3, baseQ + 4];
 }
 
 export function getActiveVersesForPageAndTask(pageNumber: number, taskTitle: string): VerseRange[] {
-  // 0. High-precision Juz-based matching
+  const pageRanges = getVerseRangeForPage(pageNumber);
+
+  // 0. Exact verse ranges parsed directly from taskTitle always take highest priority
+  const parsedRanges = parseVerseRangesFromArabicText(taskTitle);
+  if (parsedRanges.length > 0) {
+    return intersectVerseRangesWithPage(pageNumber, parsedRanges);
+  }
+
+  // 1. Exact Quarter-of-Hizb matching (e.g. "الربع الثاني من الحزب 5")
+  const parsedQuarterHizb = parseQuarterAndHizbFromText(taskTitle);
+  if (parsedQuarterHizb) {
+    const globalQuarterNum = (parsedQuarterHizb.hizb - 1) * 4 + parsedQuarterHizb.quarter;
+    return intersectVerseRangesWithPage(pageNumber, getVerseRangesForQuarter(globalQuarterNum));
+  }
+
+  // 1.5. Exact Half-Hizb or Full Hizb matching (e.g. "النصف الأول من الحزب 5" or "حزب 5")
+  const parsedHizbQuarters = parseHizbOrHalfHizbFromText(taskTitle);
+  if (parsedHizbQuarters && parsedHizbQuarters.length > 0) {
+    return intersectVerseRangesWithPage(pageNumber, getVerseRangesForQuarters(parsedHizbQuarters));
+  }
+
+  // 1.75. High-precision Juz-based matching
   const parsedJuzs = parseJuzsFromText(taskTitle);
-  let juzRestrictedRanges: VerseRange[] | null = null;
   if (parsedJuzs.length > 0) {
-    const pageRanges = getVerseRangeForPage(pageNumber);
-    const juzRanges = getVerseRangesForJuzs(parsedJuzs);
-    juzRestrictedRanges = [];
-    juzRanges.forEach(jr => {
-      pageRanges.forEach(pr => {
-        if (jr.surah === pr.surah) {
-          const overlapStart = Math.max(jr.start, pr.start);
-          const overlapEnd = Math.min(jr.end, pr.end);
-          if (overlapStart <= overlapEnd) {
-            juzRestrictedRanges.push({ surah: jr.surah, start: overlapStart, end: overlapEnd });
-          }
-        }
-      });
-    });
-    if (juzRestrictedRanges.length > 0) {
-      return juzRestrictedRanges;
-    }
+    return intersectVerseRangesWithPage(pageNumber, getVerseRangesForJuzs(parsedJuzs));
   }
 
   // Try to parse page boundaries from taskTitle
@@ -809,107 +920,8 @@ export function getActiveVersesForPageAndTask(pageNumber: number, taskTitle: str
     
     // If the current page is strictly between the start page and end page,
     // then the entire page is included in the assignment, so highlight the full page.
-    // BUT only if we do not have specific verse ranges specified in the task title.
-    const hasExactVerses = parseVerseRangesFromArabicText(taskTitle).length > 0;
-    if (pageNumber > taskStartPage && pageNumber < taskEndPage && !hasExactVerses) {
-      return getVerseRangeForPage(pageNumber);
-    }
-  }
-
-  const pageRanges = getVerseRangeForPage(pageNumber);
-
-  // 1. Try to parse exact verse ranges from taskTitle
-  const parsedRanges = parseVerseRangesFromArabicText(taskTitle);
-  
-  if (parsedRanges.length > 0) {
-    // Filter parsed ranges to keep only those relevant to this pageNumber AND overlapping with it
-    const relevantOverlaps: VerseRange[] = [];
-    
-    parsedRanges.forEach(pr => {
-      pageRanges.forEach(pg => {
-        if (pg.surah === pr.surah) {
-          const overlapStart = Math.max(pg.start, pr.start);
-          const overlapEnd = Math.min(pg.end, pr.end);
-          if (overlapStart <= overlapEnd) {
-            relevantOverlaps.push({ surah: pg.surah, start: overlapStart, end: overlapEnd });
-          }
-        }
-      });
-    });
-
-    if (relevantOverlaps.length > 0) {
-      return relevantOverlaps;
-    }
-    
-    // If we have parsed exact ranges and NONE of them overlap with this page, 
-    // it means this page is NOT part of the assignment.
-    return [];
-  }
-  
-  // 1.5. High-precision theological division matching (Quarter, Hizb)
-  const parsedQuarterHizb = parseQuarterAndHizbFromText(taskTitle);
-  if (parsedQuarterHizb) {
-    const globalQuarterNum = (parsedQuarterHizb.hizb - 1) * 4 + parsedQuarterHizb.quarter;
-    const q = QURAN_QUARTERS.find(item => item.number === globalQuarterNum);
-    
-    if (q) {
-      const qIndex = q.number - 1;
-      const startSurahName = q.surahName.replace("سُورَةُ ", "").replace("سورة ", "");
-      const startAyah = q.ayah;
-      
-      let endSurahName = "";
-      let endAyah = 0;
-      if (qIndex >= 239) {
-        endSurahName = "الناس";
-        endAyah = 6;
-      } else {
-        const nextQ = QURAN_QUARTERS[qIndex + 1];
-        if (nextQ.surahNum === q.surahNum) {
-          endSurahName = q.surahName.replace("سُورَةُ ", "").replace("سورة ", "");
-          endAyah = nextQ.ayah - 1;
-        } else {
-          if (nextQ.ayah > 1) {
-            endSurahName = nextQ.surahName.replace("سُورَةُ ", "").replace("سورة ", "");
-            endAyah = nextQ.ayah - 1;
-          } else {
-            const prevSurahIndex = nextQ.surahNum - 2;
-            const prevSurahMeta = SURAH_METADATAList[prevSurahIndex];
-            endSurahName = prevSurahMeta ? prevSurahMeta.name : q.surahName.replace("سُورَةُ ", "").replace("سورة ", "");
-            endAyah = prevSurahMeta ? prevSurahMeta.endVerse : 1;
-          }
-        }
-      }
-      
-      const qRanges: VerseRange[] = [];
-      const idxStart = SURAH_METADATAList.findIndex(s => s.name === startSurahName || s.name === q.surahName);
-      const idxEnd = SURAH_METADATAList.findIndex(s => s.name === endSurahName || s.name === `سورة ${endSurahName}`);
-      
-      if (idxStart !== -1 && idxEnd !== -1) {
-        if (idxStart === idxEnd) {
-          qRanges.push({ surah: SURAH_METADATAList[idxStart].name, start: startAyah, end: endAyah });
-        } else {
-          qRanges.push({ surah: SURAH_METADATAList[idxStart].name, start: startAyah, end: SURAH_METADATAList[idxStart].endVerse });
-          for (let i = idxStart + 1; i < idxEnd; i++) {
-            qRanges.push({ surah: SURAH_METADATAList[i].name, start: 1, end: SURAH_METADATAList[i].endVerse });
-          }
-          qRanges.push({ surah: SURAH_METADATAList[idxEnd].name, start: 1, end: endAyah });
-        }
-      }
-      
-      const combinedRanges: VerseRange[] = [];
-      qRanges.forEach(qr => {
-        pageRanges.forEach(pr => {
-          if (qr.surah === pr.surah) {
-            const overlapStart = Math.max(qr.start, pr.start);
-            const overlapEnd = Math.min(qr.end, pr.end);
-            if (overlapStart <= overlapEnd) {
-              combinedRanges.push({ surah: qr.surah, start: overlapStart, end: overlapEnd });
-            }
-          }
-        });
-      });
-      
-      return combinedRanges; // Return empty if no overlap (safely handles pages outside boundaries)
+    if (pageNumber > taskStartPage && pageNumber < taskEndPage) {
+      return pageRanges;
     }
   }
   

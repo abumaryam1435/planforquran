@@ -1,4 +1,11 @@
-import { getPageVerseDescription, getPageVerseSubset, PageSection, VerseRange, getActiveVersesForPageAndTask, parseVerseRangesFromArabicText } from './quranPageMapping';
+import {
+  VerseRange,
+  getActiveVersesForPageAndTask,
+  parseVerseRangesFromArabicText,
+  intersectVerseRangesWithPage,
+  normalizeSurahKey,
+  SURAH_METADATAList
+} from './quranPageMapping';
 import { getAyahsByPagesOffline, getAyahsForPageOffline } from './offlineQuranData';
 
 export interface AyahInfo {
@@ -12,52 +19,62 @@ export interface AyahInfo {
 }
 
 export function isAyahActive(ayah: AyahInfo, activeSubsets: VerseRange[], hasStrictRestrictions?: boolean): boolean {
-  if (activeSubsets.length === 0) return true;
+  if (activeSubsets.length === 0) {
+    return !hasStrictRestrictions;
+  }
   
-  const normalizeForMatch = (str: string) => {
-    return str
-      .replace(/[\u0617-\u061A\u064B-\u065F\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED\u0670]/g, '') // remove harakat
-      .replace(/\u0640/g, '') // remove tatweel (ـ)
-      .replace(/[أإآاٱ]/g, 'ا')
-      .replace(/[ةه]/g, 'ه')
-      .replace(/[ىي]/g, 'ي')
-      .replace(/ؤ/g, 'و')
-      .replace(/ئ/g, 'ي')
-      .replace(/ء/g, '')
-      .replace("سورة", "")
-      .trim();
-  };
-
-  const surahNameNormalized = normalizeForMatch(ayah.surah.name.replace("سُورَةُ ", "").replace("سورة ", ""));
+  const surahNameNormalized = normalizeSurahKey(ayah.surah.name);
 
   for (const sub of activeSubsets) {
-    const subSurahNormalized = normalizeForMatch(sub.surah.replace("سُورَةُ ", "").replace("سورة ", ""));
-    
-    if (surahNameNormalized.includes(subSurahNormalized) || 
-        subSurahNormalized.includes(surahNameNormalized)) {
-        if (ayah.numberInSurah >= sub.start && ayah.numberInSurah <= sub.end) {
-            return true;
-        }
+    const subSurahStr = String(sub.surah);
+    let matchesSurah = false;
+    if (/^\d+$/.test(subSurahStr)) {
+      matchesSurah = Number(subSurahStr) === ayah.surah.number;
+    } else {
+      const subSurahNormalized = normalizeSurahKey(subSurahStr);
+      const canonicalByNum = SURAH_METADATAList[ayah.surah.number - 1]?.name
+        ? normalizeSurahKey(SURAH_METADATAList[ayah.surah.number - 1].name)
+        : '';
+      matchesSurah = (subSurahNormalized !== '' && (surahNameNormalized === subSurahNormalized || canonicalByNum === subSurahNormalized));
+    }
+
+    if (matchesSurah && ayah.numberInSurah >= sub.start && ayah.numberInSurah <= sub.end) {
+      return true;
     }
   }
   return false;
 }
 
-export async function fetchActiveAyahsForTask(pages: number[], taskTitle: string): Promise<AyahInfo[]> {
+export async function fetchActiveAyahsForTask(
+  pages: number[],
+  taskTitle: string,
+  explicitVerseRanges?: VerseRange[]
+): Promise<AyahInfo[]> {
   let allActive: AyahInfo[] = [];
 
-  const hasStrictRestrictions = 
+  const hasExplicitRanges = !!(explicitVerseRanges && explicitVerseRanges.length > 0);
+  const hasStrictRestrictions =
+    hasExplicitRanges ||
     parseVerseRangesFromArabicText(taskTitle).length > 0 ||
-    taskTitle.includes("ربع") || 
-    taskTitle.includes("نصف") || 
-    taskTitle.includes("الربع") || 
-    taskTitle.includes("النصف");
+    taskTitle.includes("ربع") ||
+    taskTitle.includes("نصف") ||
+    taskTitle.includes("الربع") ||
+    taskTitle.includes("النصف") ||
+    taskTitle.includes("حزب") ||
+    taskTitle.includes("الحزب") ||
+    taskTitle.includes("جزء") ||
+    taskTitle.includes("الجزء");
 
   // Load local bundled Mushaf data once up-front for instant multi-page playback (e.g. full Mushaf, Juz, Surah)
   const offlinePagesMap = await getAyahsByPagesOffline(pages);
 
   for (const page of pages) {
-    const activeSubsets = getActiveVersesForPageAndTask(page, taskTitle);
+    const activeSubsets = hasExplicitRanges
+      ? intersectVerseRangesWithPage(page, explicitVerseRanges!)
+      : getActiveVersesForPageAndTask(page, taskTitle);
+    if (hasStrictRestrictions && activeSubsets.length === 0) {
+      continue;
+    }
     let pageAyahs: AyahInfo[] = offlinePagesMap.get(page) || [];
 
     if (pageAyahs.length === 0) {

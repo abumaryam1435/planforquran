@@ -23,6 +23,7 @@ import {
   VerseRange,
   getActiveVersesForPageAndTask,
   getVerseRangeForPage,
+  intersectVerseRangesWithPage,
   SURAH_METADATAList
 } from '../../utils/quranPageMapping';
 import { getVersesRangeText } from '../../utils/offlineQuranData';
@@ -231,26 +232,15 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
     return getAyahSegmentsForPage(pageNumber, quranWords || undefined);
   }, [pageNumber, quranWords]);
 
-  // If isFreeReading, full Quran, browsing, or no active subsets, task highlighting is COMPLETELY DISABLED
+  // If isFreeReading, full Quran, or no active subsets, task highlighting is disabled
   const matchedTaskSegments = useMemo(() => {
-    const isBrowsingQuran = isFreeReading || 
-      isWholeQuran ||
-      !taskTitle ||
-      taskTitle === 'المصحف كاملاً' || 
-      taskTitle.includes('المصحف') || 
-      taskTitle.includes('كامل') || 
-      taskTitle.startsWith('سورة ') || 
-      taskTitle.startsWith('الجزء ') || 
-      taskTitle.startsWith('الحزب ') || 
-      taskTitle.includes('استماع') || 
-      taskTitle.includes('تصفح') ||
-      taskTitle.includes('قراءة');
+    const isBrowsingQuran = isFreeReading || isWholeQuran;
 
     if (isBrowsingQuran || !activeSubsets || activeSubsets.length === 0) {
       return [];
     }
     return filterSegmentsForTask(pageSegments, activeSubsets, pageNumber);
-  }, [pageSegments, activeSubsets, pageNumber, isFreeReading, isWholeQuran, taskTitle]);
+  }, [pageSegments, activeSubsets, pageNumber, isFreeReading, isWholeQuran]);
 
   const highlightRects = useMemo(() => {
     if (matchedTaskSegments.length === 0) {
@@ -575,47 +565,24 @@ export function QuranViewer({
       isFreeReading || 
       (effectivePages && effectivePages.length >= 500) ||
       taskTitle === 'المصحف كاملاً' || 
-      taskTitle.includes('المصحف') || 
-      taskTitle.includes('كامل')
+      taskTitle === 'المصحف كامل'
     );
   }, [isFreeReading, effectivePages, taskTitle]);
 
-  // Compute Active Verse Subsets for current page (clean unhighlighted if isFreeReading or taskTitle is full quran)
+  // Compute Active Verse Subsets for current page (clean unhighlighted only when free reading / whole Quran)
   const activeSubsets: VerseRange[] = useMemo(() => {
-    const isBrowsingQuran = isWholeQuran || 
-      isFreeReading || 
-      !taskTitle ||
-      taskTitle === 'المصحف كاملاً' || 
-      taskTitle.includes('المصحف') || 
-      taskTitle.includes('كامل') || 
-      taskTitle.startsWith('سورة ') || 
-      taskTitle.startsWith('الجزء ') || 
-      taskTitle.startsWith('الحزب ') || 
-      taskTitle.includes('استماع') || 
-      taskTitle.includes('تصفح') ||
-      taskTitle.includes('قراءة');
+    const isBrowsingQuran = isWholeQuran ||
+      isFreeReading ||
+      (!taskTitle && (!verseRanges || verseRanges.length === 0));
     if (isBrowsingQuran) return [];
     if (!currentPage) return [];
 
     if (verseRanges && verseRanges.length > 0) {
-      const pageRanges = getVerseRangeForPage(currentPage);
-      const subsets: VerseRange[] = [];
-      verseRanges.forEach(vr => {
-        pageRanges.forEach(pr => {
-          if (vr.surah === pr.surah) {
-            const start = Math.max(vr.start, pr.start);
-            const end = Math.min(vr.end, pr.end);
-            if (start <= end) {
-              subsets.push({ surah: vr.surah, start, end });
-            }
-          }
-        });
-      });
-      return subsets;
+      return intersectVerseRangesWithPage(currentPage, verseRanges);
     }
 
     return getActiveVersesForPageAndTask(currentPage, taskTitle);
-  }, [currentPage, verseRanges, taskTitle, isFreeReading]);
+  }, [currentPage, verseRanges, taskTitle, isFreeReading, isWholeQuran]);
 
   const [quranWords, setQuranWords] = useState<any[] | null>(null);
 
@@ -636,12 +603,12 @@ export function QuranViewer({
       setQuranWords(null);
       setLoadingText(true);
       try {
-        const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${currentPage}?words=true&word_fields=text_uthmani,line_number&per_page=50`;
+        const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${currentPage}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
         let wordsData: any = null;
 
         if ('caches' in window) {
           try {
-            const cache = await caches.open('quran-words-v1');
+            const cache = await caches.open('quran-words-v2');
             const cachedRes = await cache.match(wordsUrl);
             if (cachedRes) {
               wordsData = await cachedRes.json();
@@ -657,7 +624,7 @@ export function QuranViewer({
             wordsData = await response.json();
             if (wordsData && 'caches' in window) {
               try {
-                const cache = await caches.open('quran-words-v1');
+                const cache = await caches.open('quran-words-v2');
                 await cache.put(wordsUrl, new Response(JSON.stringify(wordsData)));
               } catch (cacheStoreErr) {
                 console.warn('Words cache store error:', cacheStoreErr);
@@ -672,6 +639,9 @@ export function QuranViewer({
             const [surahNum, verseNum] = verse.verse_key.split(':').map(Number);
             if (verse.words) {
               for (const w of verse.words) {
+                if (w.page_number && Number(w.page_number) !== currentPage) {
+                  continue;
+                }
                 wordsList.push({
                   id: w.id,
                   position: w.position,
@@ -1380,36 +1350,31 @@ export function QuranViewer({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -80 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="absolute top-0 left-0 right-0 z-50 px-4 py-3 border-b border-gray-100 dark:border-white/10 flex flex-col justify-between bg-[#FDFBF7]/95 dark:bg-[#121211]/95 backdrop-blur-md shadow-lg"
+            className="absolute top-0 left-0 right-0 z-50 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b border-gray-100 dark:border-white/10 flex flex-col gap-1.5 bg-[#FDFBF7]/95 dark:bg-[#121211]/95 backdrop-blur-md shadow-lg"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <button
                 onClick={e => {
                   e.stopPropagation();
                   onClose();
                 }}
-                className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 transition-colors text-gray-500 dark:text-gray-400"
+                className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 transition-colors text-gray-500 dark:text-gray-400 shrink-0"
                 title="إغلاق"
               >
                 <X className="w-5 h-5" />
               </button>
 
-              <div className="flex flex-col items-center">
-                <span className="text-sm font-bold text-amber-900 dark:text-amber-500 flex items-center gap-1.5">
+              <div className="flex flex-col items-center min-w-0">
+                <span className="text-sm font-bold text-amber-900 dark:text-amber-500 flex items-center gap-1.5 flex-wrap justify-center">
                   <span>صفحة {currentPage}</span>
                   <span className="text-xs text-amber-800/60 dark:text-amber-400/60 font-medium">
                     ({currentHizbText})
                   </span>
                 </span>
-                {taskTitle && (
-                  <span className="text-[11px] text-gray-500 dark:text-gray-400 truncate max-w-[200px] sm:max-w-md font-sans">
-                    {taskTitle}
-                  </span>
-                )}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {!navigator.onLine && (
                   <span className="text-[10px] px-2 py-0.5 rounded-lg font-bold bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 font-sans">
                     وضع محلي 📴
@@ -1420,6 +1385,14 @@ export function QuranViewer({
                 </span>
               </div>
             </div>
+
+            {taskTitle && (
+              <div className="w-full pt-1.5 border-t border-amber-900/10 dark:border-white/10 px-1">
+                <p className="text-xs sm:text-[13px] font-semibold text-gray-700 dark:text-gray-200 text-center leading-relaxed whitespace-normal break-words font-sans">
+                  {taskTitle}
+                </p>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -1432,8 +1405,7 @@ export function QuranViewer({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 80 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="absolute bottom-0 left-0 right-0 z-50 px-3 py-2 border-t border-gray-100 dark:border-white/10 flex flex-col justify-between bg-[#FDFBF7]/95 dark:bg-[#121211]/95 backdrop-blur-md shadow-lg"
-            style={{ height: `${headerHeight}px` }}
+            className="absolute bottom-0 left-0 right-0 z-50 px-3.5 pt-2.5 pb-[max(2.25rem,calc(env(safe-area-inset-bottom,0px)+1.5rem))] border-t border-gray-200/70 dark:border-white/10 flex flex-col gap-2.5 bg-[#FDFBF7]/95 dark:bg-[#121211]/95 backdrop-blur-md shadow-[0_-6px_24px_rgba(0,0,0,0.08)]"
             onClick={e => e.stopPropagation()}
           >
             {effectivePages.length > 0 && (
@@ -1557,7 +1529,7 @@ export function QuranViewer({
               </div>
             )}
 
-            <div className="flex items-center justify-between w-full">
+            <div className="flex items-center justify-between w-full pt-0.5">
               <button
                 disabled={effectivePageIndex === 0}
                 onClick={e => {
@@ -1565,9 +1537,9 @@ export function QuranViewer({
                   setSwipeDirection(-1);
                   setEffectivePageIndex(p => p - 1);
                 }}
-                className="px-2.5 py-1 flex items-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-500 disabled:opacity-40 text-[10px] font-bold font-sans cursor-pointer"
+                className="px-3.5 py-2 flex items-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-900/25 text-amber-800 dark:text-amber-400 disabled:opacity-40 text-xs font-bold font-sans cursor-pointer border border-amber-200/50 dark:border-amber-800/30"
               >
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4" />
                 <span>السابق</span>
               </button>
 
@@ -1577,7 +1549,7 @@ export function QuranViewer({
                     e.stopPropagation();
                     setIsDropdownOpen(!isDropdownOpen);
                   }}
-                  className="text-xs font-bold text-gray-700 dark:text-gray-200 hover:text-amber-600 dark:hover:text-amber-500 transition-colors cursor-pointer px-3 py-1 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-900/10 font-sans flex items-center gap-1 border border-gray-100 dark:border-white/5"
+                  className="text-xs font-bold text-gray-800 dark:text-gray-100 hover:text-amber-600 dark:hover:text-amber-400 transition-colors cursor-pointer px-3.5 py-2 rounded-xl hover:bg-amber-50 dark:hover:bg-amber-900/15 font-sans flex items-center gap-1.5 border border-gray-200 dark:border-white/10 bg-white/70 dark:bg-white/5"
                   title="اختر الصفحة"
                 >
                   <span dir="ltr" className="inline-block">
@@ -1629,10 +1601,10 @@ export function QuranViewer({
                   setSwipeDirection(1);
                   setEffectivePageIndex(p => p + 1);
                 }}
-                className="px-2.5 py-1 flex items-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-500 disabled:opacity-40 text-[10px] font-bold font-sans cursor-pointer"
+                className="px-3.5 py-2 flex items-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-900/25 text-amber-800 dark:text-amber-400 disabled:opacity-40 text-xs font-bold font-sans cursor-pointer border border-amber-200/50 dark:border-amber-800/30"
               >
                 <span>التالي</span>
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-4 h-4" />
               </button>
             </div>
           </motion.div>

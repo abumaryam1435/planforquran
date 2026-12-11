@@ -1,16 +1,13 @@
 import { QURAN_QUARTERS } from './quranQuarters';
-import { getPageVerseSubset, VerseRange, SURAH_METADATAList, formatVerseDescription } from './quranPageMapping';
+import { getPageVerseSubset, VerseRange, SURAH_METADATAList, formatVerseDescription, normalizeSurahKey } from './quranPageMapping';
 
 export function formatVerseDescForTitle(ranges: VerseRange[]): string {
   return formatVerseDescription(ranges);
 }
 
 function getSurahNum(surahName: string): number {
-  const normalized = surahName.replace("سورة ", "").trim();
-  const idx = SURAH_METADATAList.findIndex(s => 
-    s.name === normalized || 
-    s.name.replace(/[أإآاةه]/g, '') === normalized.replace(/[أإآاةه]/g, '')
-  );
+  const normalized = normalizeSurahKey(surahName);
+  const idx = SURAH_METADATAList.findIndex(s => normalizeSurahKey(s.name) === normalized);
   return idx >= 0 ? idx + 1 : 1;
 }
 
@@ -56,7 +53,7 @@ export function getSplitPartsForPage(page: number, activeQuarters?: number[]): V
   const allVerses: {surah: string, v: number}[] = [];
   fullRanges.forEach(r => {
     for(let v = r.start; v <= r.end; v++) {
-      allVerses.push({surah: r.surah.replace("سورة ", ""), v});
+      allVerses.push({surah: r.surah.replace(/^(?:سُورَةُ|سورة)\s+/, ""), v});
     }
   });
 
@@ -69,7 +66,7 @@ export function getSplitPartsForPage(page: number, activeQuarters?: number[]): V
     const verse = allVerses[i];
     if (i > 0) {
        const isQuarterStart = quartersOnPage.some(q => 
-         q.surahName.replace("سورة ", "") === verse.surah && q.ayah === verse.v
+         normalizeSurahKey(q.surahName) === normalizeSurahKey(verse.surah) && q.ayah === verse.v
        );
        if (isQuarterStart) {
          if (currentPartVerses.length > 0) {
