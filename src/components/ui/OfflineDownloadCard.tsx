@@ -19,6 +19,10 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   RECITERS_LIST,
+  MURATTAL_RECITERS,
+  HADR_RECITERS,
+  isHadrReciter,
+  normalizeSavedQari,
   TOTAL_MUSHAF_PAGES,
   TOTAL_MUSHAF_AYAHS,
   DetailedDownloadProgress,
@@ -43,7 +47,7 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
 }) => {
   const [downloadProgress, setDownloadProgress] = useState<DetailedDownloadProgress>(getDownloadState());
   const [selectedQari, setSelectedQari] = useState<string>(() => {
-    return localStorage.getItem('quran_qari') || 'Minshawy_Murattal_128kbps';
+    return normalizeSavedQari(localStorage.getItem('quran_qari'));
   });
   const [wifiOnly, setWifiOnly] = useState<boolean>(() => {
     return localStorage.getItem('offline_download_wifi_only') === 'true';
@@ -378,20 +382,40 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Reciter Selection */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 block">
-                القارئ المعتمد للتنزيل الصوتي:
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 block">
+                  القارئ المعتمد للتنزيل الصوتي:
+                </label>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    isHadrReciter(selectedQari)
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                  }`}
+                >
+                  {isHadrReciter(selectedQari) ? 'قراءة الحدر' : 'تلاوة مرتلة'}
+                </span>
+              </div>
               <select
                 value={selectedQari}
                 onChange={(e) => handleQariChange(e.target.value)}
                 disabled={downloadProgress.isDownloading}
                 className="w-full text-xs font-bold bg-white dark:bg-[#121212] dark:text-white border border-gray-200 dark:border-white/10 rounded-xl p-2.5 outline-none cursor-pointer focus:border-emerald-500"
               >
-                {RECITERS_LIST.map((q) => (
-                  <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                    {q.name}
-                  </option>
-                ))}
+                <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-[#1A1A1A]">
+                  {MURATTAL_RECITERS.map((q) => (
+                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
+                      {q.name}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-[#1A1A1A]">
+                  {HADR_RECITERS.map((q) => (
+                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
+                      {q.name}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
               <span className="text-[10px] text-gray-400 dark:text-gray-500 block">
                 سيتم تنزيل وحفظ جميع آيات القرآن بصوت هذا القارئ للاستماع دون اتصال

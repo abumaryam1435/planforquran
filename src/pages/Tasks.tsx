@@ -20,6 +20,7 @@ import { useUserData } from '../context/UserDataProvider';
 import { useCounterRotation } from '../hooks/useCounterRotation';
 import { getHijriDate } from '../utils/dateHelpers';
 import { cleanTaskGroupLabel } from '../utils/taskLabelHelpers';
+import { MURATTAL_RECITERS, HADR_RECITERS, getReciterShortName } from '../utils/offlineDownloadManager';
 
 const getTaskColorType = (task: any, activePlan?: any): string => {
   if (task.type === 'dhikr') return 'dhikr';
@@ -192,9 +193,13 @@ const getAyahEstimatedDuration = (ayah: AyahInfo, qari: string, speedStr: string
   else if (qari === 'Muhammad_Ayyoub_128kbps') baseSecondsPerWord = 1.45;
   else if (qari === 'Ghamadi_40kbps') baseSecondsPerWord = 1.3;
   else if (qari === 'MaherAlMuaiqly128kbps') baseSecondsPerWord = 1.15;
+  else if (qari === 'Ahmad_Deban_Hafs_mp3quran') baseSecondsPerWord = 1.0;
+  else if (qari === 'Muhsin_Al_Qasim_192kbps') baseSecondsPerWord = 0.95;
+  else if (qari === 'Nasser_Alqatami_128kbps') baseSecondsPerWord = 0.95;
+  else if (qari === 'Yaser_Salamah_128kbps') baseSecondsPerWord = 1.05;
 
   const speed = parseFloat(speedStr) || 1.0;
-  return Math.max(2.5, (wordCount * baseSecondsPerWord) / speed);
+  return Math.max(2.0, (wordCount * baseSecondsPerWord) / speed);
 };
 
 const getPlayedAndTotalDuration = (
@@ -229,18 +234,7 @@ const formatDuration = (seconds: number) => {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 };
 
-const getQariFriendlyName = (qariId: string) => {
-  switch (qariId) {
-    case 'Minshawy_Murattal_128kbps': return 'المنشاوي';
-    case 'Husary_128kbps': return 'الحصري';
-    case 'Abdul_Basit_Murattal_64kbps': return 'عبد الباسط';
-    case 'Ayman_Sowaid_64kbps': return 'أيمن سويد';
-    case 'Muhammad_Ayyoub_128kbps': return 'محمد أيوب';
-    case 'Ghamadi_40kbps': return 'الغامدي';
-    case 'MaherAlMuaiqly128kbps': return 'المعيقلي';
-    default: return 'القارئ';
-  }
-};
+const getQariFriendlyName = (qariId: string) => getReciterShortName(qariId);
 
 export default function Tasks() {
   const { user } = useAuth();
@@ -1132,15 +1126,18 @@ export default function Tasks() {
                                      <select 
                                        value={currentQari}
                                        onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
-                                       className="text-[9px] font-bold bg-white dark:bg-[#151515] border border-amber-200/60 dark:border-amber-900/30 rounded-lg px-2 py-1 outline-none text-gray-700 dark:text-gray-300 cursor-pointer max-w-[100px]"
+                                       className="text-[9px] font-bold bg-white dark:bg-[#151515] border border-amber-200/60 dark:border-amber-900/30 rounded-lg px-2 py-1 outline-none text-gray-700 dark:text-gray-300 cursor-pointer max-w-[125px]"
                                      >
-                                        <option value="Minshawy_Murattal_128kbps">المنشاوي</option>
-                                        <option value="Husary_128kbps">الحصري</option>
-                                        <option value="Abdul_Basit_Murattal_64kbps">عبد الباسط</option>
-                                        <option value="Ayman_Sowaid_64kbps">أيمن سويد</option>
-                                        <option value="Muhammad_Ayyoub_128kbps">محمد أيوب</option>
-                                        <option value="Ghamadi_40kbps">الغامدي</option>
-                                        <option value="MaherAlMuaiqly128kbps">المعيقلي</option>
+                                        <optgroup label="القراء المرتلون (حفص)">
+                                          {MURATTAL_RECITERS.map((q) => (
+                                            <option key={q.id} value={q.id}>{q.shortName}</option>
+                                          ))}
+                                        </optgroup>
+                                        <optgroup label="قراء الحدر (حفص)">
+                                          {HADR_RECITERS.map((q) => (
+                                            <option key={q.id} value={q.id}>{q.shortName}</option>
+                                          ))}
+                                        </optgroup>
                                      </select>
                                      <select
                                        value={currentSpeed}
@@ -1490,15 +1487,18 @@ export default function Tasks() {
                                   <select 
                                     value={currentQari}
                                     onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
-                                    className="text-[9px] font-bold bg-white dark:bg-[#151515] border border-amber-200/60 dark:border-amber-900/30 rounded-lg px-2 py-1 outline-none text-gray-700 dark:text-gray-300 cursor-pointer max-w-[100px]"
+                                    className="text-[9px] font-bold bg-white dark:bg-[#151515] border border-amber-200/60 dark:border-amber-900/30 rounded-lg px-2 py-1 outline-none text-gray-700 dark:text-gray-300 cursor-pointer max-w-[125px]"
                                   >
-                                     <option value="Minshawy_Murattal_128kbps">المنشاوي</option>
-                                     <option value="Husary_128kbps">الحصري</option>
-                                     <option value="Abdul_Basit_Murattal_64kbps">عبد الباسط</option>
-                                     <option value="Ayman_Sowaid_64kbps">أيمن سويد</option>
-                                     <option value="Muhammad_Ayyoub_128kbps">محمد أيوب</option>
-                                     <option value="Ghamadi_40kbps">الغامدي</option>
-                                     <option value="MaherAlMuaiqly128kbps">المعيقلي</option>
+                                     <optgroup label="القراء المرتلون (حفص)">
+                                       {MURATTAL_RECITERS.map((q) => (
+                                         <option key={q.id} value={q.id}>{q.shortName}</option>
+                                       ))}
+                                     </optgroup>
+                                     <optgroup label="قراء الحدر (حفص)">
+                                       {HADR_RECITERS.map((q) => (
+                                         <option key={q.id} value={q.id}>{q.shortName}</option>
+                                       ))}
+                                     </optgroup>
                                   </select>
                                   <select
                                     value={currentSpeed}

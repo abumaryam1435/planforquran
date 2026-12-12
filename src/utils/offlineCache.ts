@@ -1,4 +1,6 @@
 import { AyahInfo } from './ayahFetcher';
+import { getReciterById, normalizeSavedQari } from './offlineDownloadManager';
+import { getMp3QuranSurahAudioUrl, getMp3QuranTimingUrl } from './mp3quranTiming';
 
 const PAGES_CACHE = 'quran-pages-v1';
 const IMAGES_CACHE = 'quran-images-v1';
@@ -187,16 +189,30 @@ export async function getUncachedPages(checkAudio: boolean): Promise<number[]> {
         const pageData = await clonedRes.json();
         if (pageData && pageData.data && pageData.data.ayahs) {
           const ayahs: AyahInfo[] = pageData.data.ayahs;
-          let qari = localStorage.getItem('quran_qari') || 'Minshawy_Murattal_128kbps';
-          if (qari === 'Maher_Alwan_64kbps') {
-             qari = 'Muhammad_Ayyoub_128kbps';
-          }
-          for (const ayah of ayahs) {
-            const audioUrl = `https://everyayah.com/data/${qari}/${String(ayah.surah.number).padStart(3, '0')}${String(ayah.numberInSurah).padStart(3, '0')}.mp3`;
-            const cachedAudio = await audioCache.match(audioUrl);
-            if (!cachedAudio) {
-              isFullyCached = false;
-              break;
+          const qari = normalizeSavedQari(localStorage.getItem('quran_qari'));
+          const reciterMeta = getReciterById(qari);
+          if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranReadId && reciterMeta.mp3quranBaseUrl) {
+            const surahNums = Array.from(new Set(ayahs.map((a) => a.surah.number)));
+            for (const sNum of surahNums) {
+              const surahUrl = getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, sNum);
+              const timingUrl = getMp3QuranTimingUrl(reciterMeta.mp3quranReadId, sNum);
+              const [cachedAudio, cachedTiming] = await Promise.all([
+                audioCache.match(surahUrl),
+                audioCache.match(timingUrl),
+              ]);
+              if (!cachedAudio || !cachedTiming) {
+                isFullyCached = false;
+                break;
+              }
+            }
+          } else {
+            for (const ayah of ayahs) {
+              const audioUrl = `https://everyayah.com/data/${qari}/${String(ayah.surah.number).padStart(3, '0')}${String(ayah.numberInSurah).padStart(3, '0')}.mp3`;
+              const cachedAudio = await audioCache.match(audioUrl);
+              if (!cachedAudio) {
+                isFullyCached = false;
+                break;
+              }
             }
           }
         }
@@ -250,9 +266,10 @@ export async function getPageImageSrc(page: number, fallbackStep: number = 0): P
  * Caching is handled automatically by the Service Worker.
  */
 export async function getAudioSrc(surah: number, ayah: number): Promise<string> {
-  let qari = typeof window !== 'undefined' ? localStorage.getItem('quran_qari') || 'Minshawy_Murattal_128kbps' : 'Minshawy_Murattal_128kbps';
-  if (qari === 'Maher_Alwan_64kbps') {
-    qari = 'Muhammad_Ayyoub_128kbps';
+  const qari = typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
+  const reciterMeta = getReciterById(qari);
+  if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranBaseUrl) {
+    return getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, surah);
   }
   const defaultUrl = `https://everyayah.com/data/${qari}/${String(surah).padStart(3, '0')}${String(ayah).padStart(3, '0')}.mp3`;
   return defaultUrl;
@@ -445,22 +462,39 @@ export async function downloadPagesAndAudio(
             estimatedSecondsRemaining: currentEstSec,
           });
 
-          let qari = typeof window !== 'undefined' ? localStorage.getItem('quran_qari') || 'Minshawy_Murattal_128kbps' : 'Minshawy_Murattal_128kbps';
-          if (qari === 'Maher_Alwan_64kbps') {
-            qari = 'Muhammad_Ayyoub_128kbps';
-          }
-          const audioUrl = `https://everyayah.com/data/${qari}/${String(ayah.surah.number).padStart(3, '0')}${String(ayah.numberInSurah).padStart(3, '0')}.mp3`;
+          const qari = typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
+          const reciterMeta = getReciterById(qari);
 
-          const cachedAudio = await audioCache.match(audioUrl);
-          if (!cachedAudio) {
+          if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranReadId && reciterMeta.mp3quranBaseUrl) {
+            const surahAudioUrl = getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, ayah.surah.number);
+            const timingUrl = getMp3QuranTimingUrl(reciterMeta.mp3quranReadId, ayah.surah.number);
             try {
-              const audioRes = await fetch(audioUrl, { signal });
-              if (audioRes.ok) {
-                await audioCache.put(audioUrl, audioRes);
+              if (!(await audioCache.match(timingUrl))) {
+                const timingRes = await fetch(timingUrl, { signal });
+                if (timingRes.ok) await audioCache.put(timingUrl, timingRes);
+              }
+              if (!(await audioCache.match(surahAudioUrl))) {
+                const audioRes = await fetch(surahAudioUrl, { signal });
+                if (audioRes.ok) await audioCache.put(surahAudioUrl, audioRes);
               }
             } catch (err: any) {
               if (err.name === 'AbortError') throw err;
-              console.warn(`Could not download audio for surah ${ayah.surah.number} ayah ${ayah.numberInSurah}`, err);
+              console.warn(`Could not download surah audio for surah ${ayah.surah.number}`, err);
+            }
+          } else {
+            const audioUrl = `https://everyayah.com/data/${qari}/${String(ayah.surah.number).padStart(3, '0')}${String(ayah.numberInSurah).padStart(3, '0')}.mp3`;
+
+            const cachedAudio = await audioCache.match(audioUrl);
+            if (!cachedAudio) {
+              try {
+                const audioRes = await fetch(audioUrl, { signal });
+                if (audioRes.ok) {
+                  await audioCache.put(audioUrl, audioRes);
+                }
+              } catch (err: any) {
+                if (err.name === 'AbortError') throw err;
+                console.warn(`Could not download audio for surah ${ayah.surah.number} ayah ${ayah.numberInSurah}`, err);
+              }
             }
           }
         }

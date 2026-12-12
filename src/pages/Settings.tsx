@@ -3,6 +3,7 @@ import { db } from "../db/database";
 import { clearAllData, deletePlan } from "../db/dbSync";
 import { jsPDF } from "jspdf";
 import { createPdfCaptureContainer, capturePageElementToJpeg } from "../utils/html2canvasUtils";
+import { MURATTAL_RECITERS, HADR_RECITERS, isHadrReciter, normalizeSavedQari } from "../utils/offlineDownloadManager";
 import {
   Download,
   Trash2,
@@ -342,12 +343,7 @@ function getTaskColor(type: string): string {
 export default function Settings() {
   const { activePlan } = useUserData();
   const [selectedQari, setSelectedQari] = useState(() => {
-    const stored = localStorage.getItem("quran_qari");
-    if (stored === "Maher_Alwan_64kbps") {
-      localStorage.setItem("quran_qari", "Muhammad_Ayyoub_128kbps");
-      return "Muhammad_Ayyoub_128kbps";
-    }
-    return stored || "Minshawy_Murattal_128kbps";
+    return normalizeSavedQari(localStorage.getItem("quran_qari"));
   });
   const [playbackSpeed, setPlaybackSpeed] = useState(() => {
     return localStorage.getItem("quran_speed") || "1.0";
@@ -3033,50 +3029,39 @@ export default function Settings() {
           <div className="p-4 space-y-4">
             {/* Choosing Qari */}
             <div className="space-y-2 text-right">
-              <label className="text-xs text-gray-400 dark:text-gray-500 block font-bold">
-                المقرئ المفضل:
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-gray-400 dark:text-gray-500 block font-bold">
+                  المقرئ المفضل (رواية حفص عن عاصم):
+                </label>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    isHadrReciter(selectedQari)
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                      : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
+                  }`}
+                >
+                  {isHadrReciter(selectedQari) ? "قراءة الحدر (سريعة)" : "قراءة مرتلة"}
+                </span>
+              </div>
               <select
                 value={selectedQari}
                 onChange={(e) => handleQariChange(e.target.value)}
                 className="w-full text-xs bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-100 dark:border-white/5 rounded-xl p-2.5 outline-none font-bold cursor-pointer"
               >
-                <option
-                  value="Minshawy_Murattal_128kbps"
-                  className="dark:bg-[#1A1A1A]"
-                >
-                  الشيخ محمد صديق المنشاوي (مرتل)
-                </option>
-                <option value="Husary_128kbps" className="dark:bg-[#1A1A1A]">
-                  الشيخ محمود خليل الحصري (مرتل)
-                </option>
-                <option
-                  value="Abdul_Basit_Murattal_64kbps"
-                  className="dark:bg-[#1A1A1A]"
-                >
-                  الشيخ عبد الباسط عبد الصمد (مرتل)
-                </option>
-                <option
-                  value="Ayman_Sowaid_64kbps"
-                  className="dark:bg-[#1A1A1A]"
-                >
-                  الشيخ الدكتور أيمن سويد
-                </option>
-                <option
-                  value="Muhammad_Ayyoub_128kbps"
-                  className="dark:bg-[#1A1A1A]"
-                >
-                  الشيخ محمد أيوب
-                </option>
-                <option value="Ghamadi_40kbps" className="dark:bg-[#1A1A1A]">
-                  الشيخ سعد الغامدي
-                </option>
-                <option
-                  value="MaherAlMuaiqly128kbps"
-                  className="dark:bg-[#1A1A1A]"
-                >
-                  الشيخ ماهر المعيقلي
-                </option>
+                <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
+                  {MURATTAL_RECITERS.map((q) => (
+                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
+                      {q.name}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
+                  {HADR_RECITERS.map((q) => (
+                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
+                      {q.name}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
 

@@ -26,6 +26,7 @@ import { SearchableNumberSelect } from '../components/ui/SearchableNumberSelect'
 import { PWAInstallButton } from '../components/ui/PWAInstallButton';
 import { OfflineDownloadModal } from '../components/ui/OfflineDownloadModal';
 import { AyahShareModal, AyahShareTarget } from '../components/ui/AyahShareModal';
+import { MURATTAL_RECITERS, HADR_RECITERS, isHadrReciter } from '../utils/offlineDownloadManager';
 
 type TabType = 'read' | 'listen' | 'search';
 type ReadFilterType = 'full' | 'surah' | 'juz' | 'hizb';
@@ -524,19 +525,33 @@ export default function Quran() {
                   
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <label className="text-xs font-bold text-gray-600 dark:text-gray-300 block">القارئ</label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-gray-600 dark:text-gray-300 block">القارئ (رواية حفص عن عاصم)</label>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            isHadrReciter(currentQari)
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                          }`}
+                        >
+                          {isHadrReciter(currentQari) ? 'قراءة الحدر' : 'تلاوة مرتلة'}
+                        </span>
+                      </div>
                       <select 
                         value={currentQari}
                         onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
                         className="w-full bg-gray-50 dark:bg-[#111] border border-gray-200 dark:border-zinc-800 rounded-lg p-2 text-sm focus:ring-2 focus:ring-amber-500"
                       >
-                        <option value="Minshawy_Murattal_128kbps">الشيخ محمد صديق المنشاوي (مرتل)</option>
-                        <option value="Husary_128kbps">الشيخ محمود خليل الحصري (مرتل)</option>
-                        <option value="Abdul_Basit_Murattal_64kbps">الشيخ عبد الباسط عبد الصمد (مرتل)</option>
-                        <option value="Ayman_Sowaid_64kbps">الشيخ الدكتور أيمن سويد</option>
-                        <option value="Muhammad_Ayyoub_128kbps">الشيخ محمد أيوب</option>
-                        <option value="Ghamadi_40kbps">الشيخ سعد الغامدي</option>
-                        <option value="MaherAlMuaiqly128kbps">الشيخ ماهر المعيقلي</option>
+                        <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)">
+                          {MURATTAL_RECITERS.map((q) => (
+                            <option key={q.id} value={q.id}>{q.name}</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)">
+                          {HADR_RECITERS.map((q) => (
+                            <option key={q.id} value={q.id}>{q.name}</option>
+                          ))}
+                        </optgroup>
                       </select>
                     </div>
 

@@ -1,14 +1,71 @@
 import { SURAH_METADATAList } from './quranPageMapping';
+import { getMp3QuranSurahAudioUrl, getMp3QuranTimingUrl } from './mp3quranTiming';
 
-export const RECITERS_LIST = [
-  { id: 'Minshawy_Murattal_128kbps', name: 'الشيخ محمد صديق المنشاوي (مرتل)' },
-  { id: 'Husary_128kbps', name: 'الشيخ محمود خليل الحصري (مرتل)' },
-  { id: 'Abdul_Basit_Murattal_64kbps', name: 'الشيخ عبد الباسط عبد الصمد (مرتل)' },
-  { id: 'Ayman_Sowaid_64kbps', name: 'الشيخ الدكتور أيمن سويد' },
-  { id: 'Muhammad_Ayyoub_128kbps', name: 'الشيخ محمد أيوب' },
-  { id: 'Ghamadi_40kbps', name: 'الشيخ سعد الغامدي' },
-  { id: 'MaherAlMuaiqly128kbps', name: 'الشيخ ماهر المعيقلي' },
+export interface ReciterItem {
+  id: string;
+  name: string;
+  shortName: string;
+  style: 'murattal' | 'hadr';
+  source?: 'everyayah' | 'mp3quran_timing';
+  mp3quranReadId?: number;
+  mp3quranBaseUrl?: string;
+}
+
+export const MURATTAL_RECITERS: ReciterItem[] = [
+  { id: 'Minshawy_Murattal_128kbps', name: 'الشيخ محمد صديق المنشاوي (مرتل)', shortName: 'المنشاوي', style: 'murattal' },
+  { id: 'Husary_128kbps', name: 'الشيخ محمود خليل الحصري (مرتل)', shortName: 'الحصري', style: 'murattal' },
+  { id: 'Abdul_Basit_Murattal_64kbps', name: 'الشيخ عبد الباسط عبد الصمد (مرتل)', shortName: 'عبد الباسط', style: 'murattal' },
+  { id: 'Ayman_Sowaid_64kbps', name: 'الشيخ الدكتور أيمن سويد (مرتل)', shortName: 'أيمن سويد', style: 'murattal' },
+  { id: 'Muhammad_Ayyoub_128kbps', name: 'الشيخ محمد أيوب (مرتل)', shortName: 'محمد أيوب', style: 'murattal' },
+  { id: 'Ghamadi_40kbps', name: 'الشيخ سعد الغامدي (مرتل)', shortName: 'الغامدي', style: 'murattal' },
+  { id: 'MaherAlMuaiqly128kbps', name: 'الشيخ ماهر المعيقلي (مرتل)', shortName: 'المعيقلي', style: 'murattal' },
 ];
+
+export const HADR_RECITERS: ReciterItem[] = [
+  {
+    id: 'Ahmad_Deban_Hafs_mp3quran',
+    name: 'الشيخ أحمد ديبان (حدر - حفص)',
+    shortName: 'أحمد ديبان (حدر)',
+    style: 'hadr',
+    source: 'mp3quran_timing',
+    mp3quranReadId: 265,
+    mp3quranBaseUrl: 'https://cdn.mp3quran.net/audio/ahmad-deeban/r1/',
+  },
+  { id: 'Yaser_Salamah_128kbps', name: 'الشيخ ياسر سلامة (حدر - حفص)', shortName: 'ياسر سلامة (حدر)', style: 'hadr' },
+  { id: 'Muhsin_Al_Qasim_192kbps', name: 'الشيخ عبد المحسن القاسم (حدر - حفص)', shortName: 'القاسم (حدر)', style: 'hadr' },
+  { id: 'Nasser_Alqatami_128kbps', name: 'الشيخ ناصر القطامي (حدر - حفص)', shortName: 'القطامي (حدر)', style: 'hadr' },
+];
+
+export const RECITERS_LIST: ReciterItem[] = [
+  ...MURATTAL_RECITERS,
+  ...HADR_RECITERS,
+];
+
+export const getReciterById = (qariId: string): ReciterItem | undefined =>
+  RECITERS_LIST.find((r) => r.id === qariId);
+
+export const normalizeSavedQari = (qariId: string | null | undefined): string => {
+  if (!qariId) return 'Minshawy_Murattal_128kbps';
+  if (qariId === 'Maher_Alwan_64kbps') {
+    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Muhammad_Ayyoub_128kbps');
+    return 'Muhammad_Ayyoub_128kbps';
+  }
+  if (qariId === 'Saood_ash-Shuraym_128kbps' || qariId === 'Abdurrahmaan_As-Sudais_192kbps') {
+    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Ahmad_Deban_Hafs_mp3quran');
+    return 'Ahmad_Deban_Hafs_mp3quran';
+  }
+  if (getReciterById(qariId)) return qariId;
+  return 'Minshawy_Murattal_128kbps';
+};
+
+export const getReciterName = (qariId: string): string =>
+  getReciterById(normalizeSavedQari(qariId))?.name || 'المقرئ الحالي';
+
+export const getReciterShortName = (qariId: string): string =>
+  getReciterById(normalizeSavedQari(qariId))?.shortName || 'القارئ';
+
+export const isHadrReciter = (qariId: string): boolean =>
+  getReciterById(normalizeSavedQari(qariId))?.style === 'hadr';
 
 export const TOTAL_MUSHAF_PAGES = 604;
 export const TOTAL_MUSHAF_AYAHS = 6236;
@@ -265,7 +322,7 @@ export async function startDetailedDownload(options: {
     return;
   }
 
-  const qari = options.qari || localStorage.getItem('quran_qari') || 'Minshawy_Murattal_128kbps';
+  const qari = normalizeSavedQari(options.qari || localStorage.getItem('quran_qari'));
   const qariMeta = RECITERS_LIST.find(r => r.id === qari) || RECITERS_LIST[0];
   const wifiOnly = options.wifiOnly ?? (localStorage.getItem('offline_download_wifi_only') === 'true');
 
@@ -433,101 +490,189 @@ export async function startDetailedDownload(options: {
     }
 
     // ==========================================
-    // Phase 2: Download Audio Recitations (6,236 clips)
+    // Phase 2: Download Audio Recitations
     // ==========================================
     if (options.mode === 'audio' || options.mode === 'both') {
       emitUpdate({
         statusMessage: `جاري حصر المقاطع الصوتية لتلاوة ${qariMeta.name}...`
       });
 
-      // Build list of all 6,236 ayahs from SURAH_METADATAList
-      const allAyahsList: { surah: number; ayah: number; code: string }[] = [];
-      SURAH_METADATAList.forEach((meta, sIdx) => {
-        const surahNum = sIdx + 1;
-        for (let a = 1; a <= meta.endVerse; a++) {
-          const surahPad = surahNum.toString().padStart(3, '0');
-          const ayahPad = a.toString().padStart(3, '0');
-          allAyahsList.push({
-            surah: surahNum,
-            ayah: a,
-            code: `${surahPad}${ayahPad}`
-          });
-        }
-      });
+      if (qariMeta.source === 'mp3quran_timing' && qariMeta.mp3quranReadId && qariMeta.mp3quranBaseUrl) {
+        // Surah-based audio + ayah timing JSONs (114 surahs)
+        const totalSurahs = SURAH_METADATAList.length;
+        const surahsToFetch: number[] = [];
+        let cachedSurahs = 0;
 
-      // Check how many are already cached
-      let audioCount = 0;
-      const audioToFetch: typeof allAyahsList = [];
-
-      for (const item of allAyahsList) {
-        const audioUrl = `https://everyayah.com/data/${qari}/${item.code}.mp3`;
-        const hasAudio = await audioCache.match(audioUrl);
-        if (hasAudio) {
-          audioCount++;
-        } else {
-          audioToFetch.push(item);
-        }
-      }
-
-      emitUpdate({
-        audioDownloaded: audioCount,
-        percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
-        statusMessage: audioToFetch.length === 0
-          ? `التلاوة كاملة بصوت ${qariMeta.name} منزلة مسبقاً (6,236 آية)`
-          : `جاري تنزيل تلاوة ${qariMeta.name}: متبقي ${audioToFetch.length} آية...`
-      });
-
-      // Concurrent Audio Downloader Worker Pool (6 workers)
-      const AUDIO_CONCURRENCY = 6;
-      let audioIndex = 0;
-
-      const downloadAudioWorker = async () => {
-        while (audioIndex < audioToFetch.length) {
-          if (signal.aborted) throw new Error('Aborted');
-
-          if (wifiOnly && !isConnectedToWifi()) {
-            throw new Error('Lost WiFi');
+        for (let s = 1; s <= totalSurahs; s++) {
+          const surahAudioUrl = getMp3QuranSurahAudioUrl(qariMeta.mp3quranBaseUrl, s);
+          const timingUrl = getMp3QuranTimingUrl(qariMeta.mp3quranReadId, s);
+          const [hasAudio, hasTiming] = await Promise.all([
+            audioCache.match(surahAudioUrl),
+            audioCache.match(timingUrl),
+          ]);
+          if (hasAudio && hasTiming) {
+            cachedSurahs++;
+          } else {
+            surahsToFetch.push(s);
           }
+        }
 
-          const item = audioToFetch[audioIndex++];
-          const audioUrl = `https://everyayah.com/data/${qari}/${item.code}.mp3`;
+        const calcProportionalAyahs = (doneSurahs: number) =>
+          Math.min(TOTAL_MUSHAF_AYAHS, Math.round((doneSurahs / totalSurahs) * TOTAL_MUSHAF_AYAHS));
 
-          try {
-            const res = await fetch(audioUrl, { signal });
-            if (res.ok) {
-              await audioCache.put(audioUrl, res);
+        emitUpdate({
+          audioDownloaded: calcProportionalAyahs(cachedSurahs),
+          percentTotal: Math.round((cachedSurahs / totalSurahs) * 100),
+          statusMessage: surahsToFetch.length === 0
+            ? `التلاوة كاملة بصوت ${qariMeta.name} منزلة مسبقاً (114 سورة)`
+            : `جاري تنزيل تلاوة ${qariMeta.name}: متبقي ${surahsToFetch.length} سورة...`
+        });
+
+        const SURAH_CONCURRENCY = 3;
+        let surahIdx = 0;
+        let doneSurahs = cachedSurahs;
+
+        const downloadSurahWorker = async () => {
+          while (surahIdx < surahsToFetch.length) {
+            if (signal.aborted) throw new Error('Aborted');
+            if (wifiOnly && !isConnectedToWifi()) {
+              throw new Error('Lost WiFi');
             }
-          } catch (e: any) {
-            if (e.name === 'AbortError') throw e;
+
+            const surahNum = surahsToFetch[surahIdx++];
+            const surahAudioUrl = getMp3QuranSurahAudioUrl(qariMeta.mp3quranBaseUrl!, surahNum);
+            const timingUrl = getMp3QuranTimingUrl(qariMeta.mp3quranReadId!, surahNum);
+
+            try {
+              if (!(await audioCache.match(timingUrl))) {
+                const tRes = await fetch(timingUrl, { signal });
+                if (tRes.ok) await audioCache.put(timingUrl, tRes);
+              }
+              if (!(await audioCache.match(surahAudioUrl))) {
+                const aRes = await fetch(surahAudioUrl, { signal });
+                if (aRes.ok) await audioCache.put(surahAudioUrl, aRes);
+              }
+            } catch (e: any) {
+              if (e.name === 'AbortError') throw e;
+            }
+
+            doneSurahs++;
+            totalProcessedItems++;
+
+            const elapsedSec = Math.max(1, (Date.now() - startTime) / 1000);
+            const speed = (totalProcessedItems / elapsedSec).toFixed(2);
+            const remainingSurahs = surahsToFetch.length - surahIdx;
+            const estSec = Math.ceil(remainingSurahs / Math.max(0.1, parseFloat(speed)));
+            const estMin = Math.ceil(estSec / 60);
+
+            emitUpdate({
+              audioDownloaded: calcProportionalAyahs(doneSurahs),
+              percentTotal: Math.round((doneSurahs / totalSurahs) * 100),
+              downloadSpeed: `${speed} سورة/ثانية`,
+              estimatedTimeRemaining: estMin > 1 ? `متبقي حوالي ${estMin} دقيقة` : `متبقي أقل من دقيقة`,
+              statusMessage: `تنزيل صوتي: سورة ${SURAH_METADATAList[surahNum - 1]?.name || surahNum} (${doneSurahs}/${totalSurahs})...`
+            });
           }
+        };
 
-          audioCount++;
-          totalProcessedItems++;
+        const surahWorkers = Array.from({ length: SURAH_CONCURRENCY }, () => downloadSurahWorker());
+        await Promise.all(surahWorkers);
 
-          const elapsedSec = Math.max(1, (Date.now() - startTime) / 1000);
-          const speed = (totalProcessedItems / elapsedSec).toFixed(1);
-          const remainingClips = audioToFetch.length - audioIndex;
-          const estSec = Math.ceil(remainingClips / Math.max(1, parseFloat(speed)));
-          const estMin = Math.ceil(estSec / 60);
+        emitUpdate({
+          audioDownloaded: TOTAL_MUSHAF_AYAHS,
+          percentTotal: 100,
+          statusMessage: `تم تنزيل جميع السور (114 سورة) بصوت ${qariMeta.name} بنجاح!`
+        });
+      } else {
+        // Build list of all 6,236 ayahs from SURAH_METADATAList
+        const allAyahsList: { surah: number; ayah: number; code: string }[] = [];
+        SURAH_METADATAList.forEach((meta, sIdx) => {
+          const surahNum = sIdx + 1;
+          for (let a = 1; a <= meta.endVerse; a++) {
+            const surahPad = surahNum.toString().padStart(3, '0');
+            const ayahPad = a.toString().padStart(3, '0');
+            allAyahsList.push({
+              surah: surahNum,
+              ayah: a,
+              code: `${surahPad}${ayahPad}`
+            });
+          }
+        });
 
-          emitUpdate({
-            audioDownloaded: audioCount,
-            percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
-            downloadSpeed: `${speed} ملف/ثانية`,
-            estimatedTimeRemaining: estMin > 1 ? `متبقي حوالي ${estMin} دقيقة` : `متبقي أقل من دقيقة`,
-            statusMessage: `تنزيل صوتي: سورة ${SURAH_METADATAList[item.surah - 1]?.name || item.surah} آية ${item.ayah} (${audioCount}/${TOTAL_MUSHAF_AYAHS})...`
-          });
+        // Check how many are already cached
+        let audioCount = 0;
+        const audioToFetch: typeof allAyahsList = [];
+
+        for (const item of allAyahsList) {
+          const audioUrl = `https://everyayah.com/data/${qari}/${item.code}.mp3`;
+          const hasAudio = await audioCache.match(audioUrl);
+          if (hasAudio) {
+            audioCount++;
+          } else {
+            audioToFetch.push(item);
+          }
         }
-      };
 
-      const audioWorkers = Array.from({ length: AUDIO_CONCURRENCY }, () => downloadAudioWorker());
-      await Promise.all(audioWorkers);
+        emitUpdate({
+          audioDownloaded: audioCount,
+          percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
+          statusMessage: audioToFetch.length === 0
+            ? `التلاوة كاملة بصوت ${qariMeta.name} منزلة مسبقاً (6,236 آية)`
+            : `جاري تنزيل تلاوة ${qariMeta.name}: متبقي ${audioToFetch.length} آية...`
+        });
 
-      emitUpdate({
-        audioDownloaded: TOTAL_MUSHAF_AYAHS,
-        percentTotal: 100,
-        statusMessage: `تم تنزيل جميع المقاطع الصوتية (6,236 آية) بصوت ${qariMeta.name} بنجاح!`
-      });
+        // Concurrent Audio Downloader Worker Pool (6 workers)
+        const AUDIO_CONCURRENCY = 6;
+        let audioIndex = 0;
+
+        const downloadAudioWorker = async () => {
+          while (audioIndex < audioToFetch.length) {
+            if (signal.aborted) throw new Error('Aborted');
+
+            if (wifiOnly && !isConnectedToWifi()) {
+              throw new Error('Lost WiFi');
+            }
+
+            const item = audioToFetch[audioIndex++];
+            const audioUrl = `https://everyayah.com/data/${qari}/${item.code}.mp3`;
+
+            try {
+              const res = await fetch(audioUrl, { signal });
+              if (res.ok) {
+                await audioCache.put(audioUrl, res);
+              }
+            } catch (e: any) {
+              if (e.name === 'AbortError') throw e;
+            }
+
+            audioCount++;
+            totalProcessedItems++;
+
+            const elapsedSec = Math.max(1, (Date.now() - startTime) / 1000);
+            const speed = (totalProcessedItems / elapsedSec).toFixed(1);
+            const remainingClips = audioToFetch.length - audioIndex;
+            const estSec = Math.ceil(remainingClips / Math.max(1, parseFloat(speed)));
+            const estMin = Math.ceil(estSec / 60);
+
+            emitUpdate({
+              audioDownloaded: audioCount,
+              percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
+              downloadSpeed: `${speed} ملف/ثانية`,
+              estimatedTimeRemaining: estMin > 1 ? `متبقي حوالي ${estMin} دقيقة` : `متبقي أقل من دقيقة`,
+              statusMessage: `تنزيل صوتي: سورة ${SURAH_METADATAList[item.surah - 1]?.name || item.surah} آية ${item.ayah} (${audioCount}/${TOTAL_MUSHAF_AYAHS})...`
+            });
+          }
+        };
+
+        const audioWorkers = Array.from({ length: AUDIO_CONCURRENCY }, () => downloadAudioWorker());
+        await Promise.all(audioWorkers);
+
+        emitUpdate({
+          audioDownloaded: TOTAL_MUSHAF_AYAHS,
+          percentTotal: 100,
+          statusMessage: `تم تنزيل جميع المقاطع الصوتية (6,236 آية) بصوت ${qariMeta.name} بنجاح!`
+        });
+      }
     }
 
     emitUpdate({

@@ -32,6 +32,7 @@ import { unlockOrientation } from '../../utils/orientation';
 import { useAudio } from '../../context/AudioContext';
 import { JUZ_PAGES } from '../../utils/planGenerator';
 import { QURAN_QUARTERS } from '../../utils/quranQuarters';
+import { MURATTAL_RECITERS, HADR_RECITERS } from '../../utils/offlineDownloadManager';
 import {
   CANVAS_WIDTH,
   CANVAS_HEIGHT,
@@ -1515,15 +1516,22 @@ export function QuranViewer({
                     value={currentQari}
                     onClick={e => e.stopPropagation()}
                     onChange={e => updatePlaybackSettings(e.target.value, undefined)}
-                    className="text-[9px] font-bold bg-transparent border-none text-amber-800 dark:text-amber-200 outline-none cursor-pointer pr-1"
+                    className="text-[10px] font-bold bg-transparent border-none text-amber-800 dark:text-amber-200 outline-none cursor-pointer pr-1 max-w-[120px]"
                   >
-                    <option value="Minshawy_Murattal_128kbps">المنشاوي</option>
-                    <option value="Husary_128kbps">الحصري</option>
-                    <option value="Abdul_Basit_Murattal_64kbps">عبد الباسط</option>
-                    <option value="Ayman_Sowaid_64kbps">أيمن سويد</option>
-                    <option value="Muhammad_Ayyoub_128kbps">محمد أيوب</option>
-                    <option value="Ghamadi_40kbps">الغامدي</option>
-                    <option value="MaherAlMuaiqly128kbps">المعيقلي</option>
+                    <optgroup label="القراء المرتلون (حفص)" className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                      {MURATTAL_RECITERS.map((q) => (
+                        <option key={q.id} value={q.id} className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                          {q.shortName}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="قراء الحدر (حفص)" className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                      {HADR_RECITERS.map((q) => (
+                        <option key={q.id} value={q.id} className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                          {q.shortName}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
               </div>
