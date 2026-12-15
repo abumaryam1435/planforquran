@@ -26,7 +26,8 @@ import { SearchableNumberSelect } from '../components/ui/SearchableNumberSelect'
 import { PWAInstallButton } from '../components/ui/PWAInstallButton';
 import { OfflineDownloadModal } from '../components/ui/OfflineDownloadModal';
 import { AyahShareModal, AyahShareTarget } from '../components/ui/AyahShareModal';
-import { MURATTAL_RECITERS, HADR_RECITERS, isHadrReciter } from '../utils/offlineDownloadManager';
+import { HADR_RECITERS, isHadrReciter } from '../utils/offlineDownloadManager';
+import { ReciterPicker } from '../components/ui/ReciterPicker';
 
 type TabType = 'read' | 'listen' | 'search';
 type ReadFilterType = 'full' | 'surah' | 'juz' | 'hizb';
@@ -539,30 +540,11 @@ export default function Quran() {
                           </span>
                         )}
                       </div>
-                      <select 
+                      <ReciterPicker
                         value={currentQari}
-                        onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
-                        className="w-full bg-gray-50 dark:bg-[#111] border border-gray-200 dark:border-zinc-800 rounded-lg p-2 text-sm focus:ring-2 focus:ring-amber-500"
-                      >
-                        {HADR_RECITERS.length > 0 ? (
-                          <>
-                            <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)">
-                              {MURATTAL_RECITERS.map((q) => (
-                                <option key={q.id} value={q.id}>{q.name}</option>
-                              ))}
-                            </optgroup>
-                            <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)">
-                              {HADR_RECITERS.map((q) => (
-                                <option key={q.id} value={q.id}>{q.name}</option>
-                              ))}
-                            </optgroup>
-                          </>
-                        ) : (
-                          MURATTAL_RECITERS.map((q) => (
-                            <option key={q.id} value={q.id}>{q.name}</option>
-                          ))
-                        )}
-                      </select>
+                        onChange={(qariId) => updatePlaybackSettings(qariId, undefined)}
+                        variant="full"
+                      />
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">

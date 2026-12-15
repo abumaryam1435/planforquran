@@ -3,7 +3,8 @@ import { db } from "../db/database";
 import { clearAllData, deletePlan } from "../db/dbSync";
 import { jsPDF } from "jspdf";
 import { createPdfCaptureContainer, capturePageElementToJpeg } from "../utils/html2canvasUtils";
-import { MURATTAL_RECITERS, HADR_RECITERS, isHadrReciter, normalizeSavedQari } from "../utils/offlineDownloadManager";
+import { HADR_RECITERS, isHadrReciter, normalizeSavedQari } from "../utils/offlineDownloadManager";
+import { ReciterPicker } from "../components/ui/ReciterPicker";
 import {
   Download,
   Trash2,
@@ -3045,36 +3046,11 @@ export default function Settings() {
                   </span>
                 )}
               </div>
-              <select
+              <ReciterPicker
                 value={selectedQari}
-                onChange={(e) => handleQariChange(e.target.value)}
-                className="w-full text-xs bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-100 dark:border-white/5 rounded-xl p-2.5 outline-none font-bold cursor-pointer"
-              >
-                {HADR_RECITERS.length > 0 ? (
-                  <>
-                    <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
-                      {MURATTAL_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                          {q.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
-                      {HADR_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                          {q.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </>
-                ) : (
-                  MURATTAL_RECITERS.map((q) => (
-                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                      {q.name}
-                    </option>
-                  ))
-                )}
-              </select>
+                onChange={(qariId) => handleQariChange(qariId)}
+                variant="full"
+              />
             </div>
 
             {/* Playback Speed */}

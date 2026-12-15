@@ -20,7 +20,8 @@ import { useUserData } from '../context/UserDataProvider';
 import { useCounterRotation } from '../hooks/useCounterRotation';
 import { getHijriDate } from '../utils/dateHelpers';
 import { cleanTaskGroupLabel } from '../utils/taskLabelHelpers';
-import { MURATTAL_RECITERS, HADR_RECITERS, getReciterShortName } from '../utils/offlineDownloadManager';
+import { getReciterShortName } from '../utils/offlineDownloadManager';
+import { ReciterPicker } from '../components/ui/ReciterPicker';
 
 const getTaskColorType = (task: any, activePlan?: any): string => {
   if (task.type === 'dhikr') return 'dhikr';
@@ -1120,30 +1121,11 @@ export default function Tasks() {
 
                                   {/* Dropdowns */}
                                   <div className="flex items-center gap-1.5 flex-1 justify-end">
-                                     <select 
+                                     <ReciterPicker
                                        value={currentQari}
-                                       onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
-                                       className="text-[9px] font-bold bg-white dark:bg-[#151515] border border-amber-200/60 dark:border-amber-900/30 rounded-lg px-2 py-1 outline-none text-gray-700 dark:text-gray-300 cursor-pointer max-w-[125px]"
-                                     >
-                                        {HADR_RECITERS.length > 0 ? (
-                                          <>
-                                            <optgroup label="القراء المرتلون (حفص)">
-                                              {MURATTAL_RECITERS.map((q) => (
-                                                <option key={q.id} value={q.id}>{q.shortName}</option>
-                                              ))}
-                                            </optgroup>
-                                            <optgroup label="قراء الحدر (حفص)">
-                                              {HADR_RECITERS.map((q) => (
-                                                <option key={q.id} value={q.id}>{q.shortName}</option>
-                                              ))}
-                                            </optgroup>
-                                          </>
-                                        ) : (
-                                          MURATTAL_RECITERS.map((q) => (
-                                            <option key={q.id} value={q.id}>{q.shortName}</option>
-                                          ))
-                                        )}
-                                     </select>
+                                       onChange={(qariId) => updatePlaybackSettings(qariId, undefined)}
+                                       variant="compact"
+                                     />
                                      <select
                                        value={currentSpeed}
                                        onChange={(e) => updatePlaybackSettings(undefined, e.target.value)}
@@ -1489,30 +1471,11 @@ export default function Tasks() {
 
                                {/* Dropdowns */}
                                <div className="flex items-center gap-1.5 flex-1 justify-end">
-                                  <select 
+                                  <ReciterPicker
                                     value={currentQari}
-                                    onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
-                                    className="text-[9px] font-bold bg-white dark:bg-[#151515] border border-amber-200/60 dark:border-amber-900/30 rounded-lg px-2 py-1 outline-none text-gray-700 dark:text-gray-300 cursor-pointer max-w-[125px]"
-                                  >
-                                     {HADR_RECITERS.length > 0 ? (
-                                       <>
-                                         <optgroup label="القراء المرتلون (حفص)">
-                                           {MURATTAL_RECITERS.map((q) => (
-                                             <option key={q.id} value={q.id}>{q.shortName}</option>
-                                           ))}
-                                         </optgroup>
-                                         <optgroup label="قراء الحدر (حفص)">
-                                           {HADR_RECITERS.map((q) => (
-                                             <option key={q.id} value={q.id}>{q.shortName}</option>
-                                           ))}
-                                         </optgroup>
-                                       </>
-                                     ) : (
-                                       MURATTAL_RECITERS.map((q) => (
-                                         <option key={q.id} value={q.id}>{q.shortName}</option>
-                                       ))
-                                     )}
-                                  </select>
+                                    onChange={(qariId) => updatePlaybackSettings(qariId, undefined)}
+                                    variant="compact"
+                                  />
                                   <select
                                     value={currentSpeed}
                                     onChange={(e) => updatePlaybackSettings(undefined, e.target.value)}

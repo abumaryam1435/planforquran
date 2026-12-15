@@ -17,9 +17,9 @@ import {
   Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { ReciterPicker } from './ReciterPicker';
 import {
   RECITERS_LIST,
-  MURATTAL_RECITERS,
   HADR_RECITERS,
   isHadrReciter,
   normalizeSavedQari,
@@ -398,37 +398,12 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
                   </span>
                 )}
               </div>
-              <select
+              <ReciterPicker
                 value={selectedQari}
-                onChange={(e) => handleQariChange(e.target.value)}
+                onChange={(qariId) => handleQariChange(qariId)}
+                variant="full"
                 disabled={downloadProgress.isDownloading}
-                className="w-full text-xs font-bold bg-white dark:bg-[#121212] dark:text-white border border-gray-200 dark:border-white/10 rounded-xl p-2.5 outline-none cursor-pointer focus:border-emerald-500"
-              >
-                {HADR_RECITERS.length > 0 ? (
-                  <>
-                    <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-[#1A1A1A]">
-                      {MURATTAL_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                          {q.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-[#1A1A1A]">
-                      {HADR_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                          {q.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </>
-                ) : (
-                  MURATTAL_RECITERS.map((q) => (
-                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                      {q.name}
-                    </option>
-                  ))
-                )}
-              </select>
+              />
               <span className="text-[10px] text-gray-400 dark:text-gray-500 block">
                 سيتم تنزيل وحفظ جميع آيات القرآن بصوت هذا القارئ للاستماع دون اتصال
               </span>

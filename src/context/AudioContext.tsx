@@ -40,6 +40,7 @@ interface AudioContextType {
 }
 
 interface ActiveSegmentState {
+  reciterId: number;
   surah: number;
   ayah: number;
   startSec: number;
@@ -50,6 +51,7 @@ interface ActiveSegmentState {
 }
 
 interface ActiveSurahRunState {
+  reciterId: number;
   surah: number;
   surahUrl: string;
   ends: number[];
@@ -63,6 +65,18 @@ interface ActiveSurahRunState {
 const AudioContext = createContext<AudioContextType | undefined>(undefined);
 
 const MAX_PRELOADED_AYAH_BLOBS = 6;
+
+/**
+ * Calibrated per-reciter timing offset (in audio-timeline seconds) to compensate for
+ * Golden Quran timestamps marking slightly before the final syllable finishes,
+ * combined with OS/browser speaker pipeline latency scaled by playbackRate.
+ */
+const HADR_RECITER_TIMING_LAG_SEC: Record<number, number> = {
+  286: 0.22, // Ahmad Deban Hadr
+  288: 0.14, // Maher Alwan Hadr
+  290: 0.04, // Yasser Salameh Hadr
+};
+const AUDIO_OUTPUT_LATENCY_SEC = 0.12;
 
 export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => {
   const [playingTaskId, setPlayingTaskId] = useState<string | null>(null);
@@ -84,8 +98,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const wakeLockRef = useRef<any>(null);
   const activeAyahRequestIdRef = useRef<number>(0);
+  const endedHandledRequestIdRef = useRef<number>(-1);
 
   // Synchronous state mirrors so the 60fps clock & ended handlers never see stale React closures
+  const playingTaskIdRef = useRef<string | null>(playingTaskId);
   const activeAyahsRef = useRef<AyahInfo[]>(activeAyahs);
   const playingAyahIndexRef = useRef<number>(playingAyahIndex);
   const currentSpeedRef = useRef<number>(parseFloat(currentSpeed) || 1.0);
@@ -100,6 +116,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   const surahRunRef = useRef<ActiveSurahRunState | null>(null);
   const loadedSurahSourceRef = useRef<{ surahUrl: string; blobUrl: string | null } | null>(null);
   const pendingSeekTargetRef = useRef<number | null>(null);
+  const seekFloorSecRef = useRef<number | null>(null);
   const seamlessSyncedIndexRef = useRef<number | null>(null);
 
   // Murattal per-ayah RAM blob preloader (eliminates buffering gaps between ayahs even at 2x speed)
@@ -190,10 +207,12 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           try {
             const audioCache = await caches.open('quran-audio-v1');
             const cachedRes = await audioCache.match(audioUrl);
-            if (cachedRes && cachedRes.type !== 'opaque') {
+            if (cachedRes && cachedRes.ok && cachedRes.type !== 'opaque') {
               const cachedBlob = await cachedRes.blob();
-              if (cachedBlob && cachedBlob.size > 0) {
+              if (cachedBlob && cachedBlob.size >= 1024) {
                 blob = cachedBlob;
+              } else {
+                await audioCache.delete(audioUrl);
               }
             }
           } catch {}
@@ -202,15 +221,15 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         if (!blob && navigator.onLine) {
           const res = await fetch(audioUrl);
           if (res.ok) {
-            if ('caches' in window) {
-              try {
-                const audioCache = await caches.open('quran-audio-v1');
-                await audioCache.put(audioUrl, res.clone());
-              } catch {}
-            }
-            const fetchedBlob = await res.blob();
-            if (fetchedBlob && fetchedBlob.size > 0) {
+            const fetchedBlob = await res.clone().blob();
+            if (fetchedBlob && fetchedBlob.size >= 1024) {
               blob = fetchedBlob;
+              if ('caches' in window) {
+                try {
+                  const audioCache = await caches.open('quran-audio-v1');
+                  await audioCache.put(audioUrl, res);
+                } catch {}
+              }
             }
           }
         }
@@ -268,6 +287,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         .catch(() => {});
     }
   };
+
+  useEffect(() => {
+    playingTaskIdRef.current = playingTaskId;
+  }, [playingTaskId]);
 
   useEffect(() => {
     activeAyahsRef.current = activeAyahs;
@@ -339,6 +362,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     currentSegmentRef.current = null;
     surahRunRef.current = null;
     pendingSeekTargetRef.current = null;
+    seekFloorSecRef.current = null;
     seamlessSyncedIndexRef.current = null;
     if (loadedSurahSourceRef.current?.blobUrl) {
       try { URL.revokeObjectURL(loadedSurahSourceRef.current.blobUrl); } catch {}
@@ -405,21 +429,33 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     const run = surahRunRef.current;
 
     // -------------------------------------------------------------------------
-    // Mode 1: Official Hadr (Surah MP3 + Exact End-Timestamp Lookup)
+    // Mode 1: Official Hadr (Surah MP3 + Latency-Compensated Timestamp Lookup)
     // -------------------------------------------------------------------------
     if (seg) {
-      const t = audio.currentTime;
+      const reciterLag = HADR_RECITER_TIMING_LAG_SEC[seg.reciterId] ?? 0.1;
+      const latencyComp = reciterLag + AUDIO_OUTPUT_LATENCY_SEC * (currentSpeedRef.current || 1.0);
+      let t = Math.max(0, audio.currentTime - latencyComp);
+
+      // Prevent brief backward highlight flicker immediately after seeking to an ayah start
+      if (seekFloorSecRef.current !== null) {
+        if (t >= seekFloorSecRef.current) {
+          seekFloorSecRef.current = null;
+        } else {
+          t = seekFloorSecRef.current;
+        }
+      }
 
       // Subcase A: Single-ayah repeat mode (ayahRepeatCount > 1)
       if (ayahRepeatCountRef.current > 1 || !run) {
-        const effectiveEnd = seg.nominalEndSec;
+        const effectiveEnd = seg.endSec !== null ? seg.endSec : seg.nominalEndSec;
         const segDur = Math.max(0.05, effectiveEnd - seg.startSec);
         updateAudioProgressThrottled(((t - seg.startSec) / segDur) * 100);
 
-        if (!seg.endedFired && t >= effectiveEnd) {
+        if (seg.endSec !== null && !seg.endedFired && t >= seg.endSec) {
           if (currentAyahRepeatRef.current < ayahRepeatCountRef.current) {
             setCurrentAyahRepeat(prev => prev + 1);
             pendingSeekTargetRef.current = seg.startSec;
+            seekFloorSecRef.current = seg.startSec;
             try {
               audio.currentTime = seg.startSec;
             } catch {}
@@ -476,6 +512,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         playingAyahIndexRef.current = matchedIdx;
         if (matchedSeg) {
           currentSegmentRef.current = {
+            reciterId: run.reciterId,
             surah: run.surah,
             ayah: matchedAyah.numberInSurah,
             startSec: matchedSeg.startSec,
@@ -496,7 +533,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           matchedSeg.endSec !== null
             ? matchedSeg.endSec
             : isFinite(audio.duration) && audio.duration > matchedSeg.startSec
-            ? Math.min(audio.duration, matchedSeg.nominalEndSec)
+            ? Math.max(matchedSeg.nominalEndSec, audio.duration - latencyComp)
             : matchedSeg.nominalEndSec;
         const segDur = Math.max(0.05, effectiveEnd - matchedSeg.startSec);
         updateAudioProgressThrottled(((t - matchedSeg.startSec) / segDur) * 100);
@@ -524,6 +561,15 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       return; // Ignore ended event for silent unlock audio
     }
 
+    const ayahs = activeAyahsRef.current;
+    if (!ayahs || ayahs.length === 0) return;
+
+    // Idempotency guard: prevent duplicate ended/error events from skipping an ayah
+    const currentReqId = activeAyahRequestIdRef.current;
+    if (endedHandledRequestIdRef.current === currentReqId) {
+      return;
+    }
+
     if (currentAyahRepeatRef.current < ayahRepeatCountRef.current) {
       setCurrentAyahRepeat(prev => prev + 1);
       if (audio) {
@@ -531,9 +577,11 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         if (seg) {
           seg.endedFired = false;
           pendingSeekTargetRef.current = seg.startSec;
+          seekFloorSecRef.current = seg.startSec;
           audio.currentTime = seg.startSec;
         } else {
           pendingSeekTargetRef.current = 0;
+          seekFloorSecRef.current = null;
           audio.currentTime = 0;
         }
         applyPlaybackRate(audio);
@@ -545,9 +593,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       return;
     }
 
+    // Lock this request ID so a second ended/error callback cannot double-advance
+    endedHandledRequestIdRef.current = currentReqId;
     setCurrentAyahRepeat(1);
 
-    const ayahs = activeAyahsRef.current;
     const currIdx = playingAyahIndexRef.current;
 
     if (currIdx < ayahs.length - 1) {
@@ -563,13 +612,16 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         }
         if (currIdx === 0 && audio) {
           // Single-ayah sequence repeat: index stays 0, so seek directly
+          endedHandledRequestIdRef.current = -1;
           const seg = currentSegmentRef.current;
           if (seg) {
             seg.endedFired = false;
             pendingSeekTargetRef.current = seg.startSec;
+            seekFloorSecRef.current = seg.startSec;
             audio.currentTime = seg.startSec;
           } else {
             pendingSeekTargetRef.current = 0;
+            seekFloorSecRef.current = null;
             audio.currentTime = 0;
           }
           applyPlaybackRate(audio);
@@ -664,6 +716,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   const buildContiguousSurahRun = (
     ayahs: AyahInfo[],
     ayahIdx: number,
+    reciterId: number,
     surah: number,
     surahUrl: string,
     ends: number[],
@@ -691,12 +744,14 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     const lastSeg = lastAyahInRun ? getSegmentFromSurahEnds(ends, lastAyahInRun.numberInSurah) : null;
 
     return {
+      reciterId,
       surah,
       surahUrl,
       ends,
       runStartIdx,
       runEndIdx,
-      runEndSec: lastSeg ? lastSeg.nominalEndSec : null,
+      // null when ending on the final ayah of the surah so the last syllable finishes naturally to EOF
+      runEndSec: lastSeg ? lastSeg.endSec : null,
       activeQariId,
       boundaryHandled: false,
     };
@@ -704,6 +759,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
 
   const loadAndPlayAudio = async (ayah: AyahInfo, ayahIdx: number) => {
     const thisRequestId = ++activeAyahRequestIdRef.current;
+    endedHandledRequestIdRef.current = -1;
     updateAudioProgressThrottled(0, true);
 
     const activeQariId = normalizeSavedQari(localStorage.getItem('quran_qari'));
@@ -756,6 +812,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       const surahRun = buildContiguousSurahRun(
         activeAyahsRef.current,
         ayahIdx,
+        reciterMeta.goldenQuranId,
         ayah.surah.number,
         surahUrl,
         surahEnds,
@@ -766,6 +823,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       if (isSameSurahLoaded) {
         surahRunRef.current = surahRun;
         currentSegmentRef.current = {
+          reciterId: reciterMeta.goldenQuranId,
           surah: ayah.surah.number,
           ayah: ayah.numberInSurah,
           startSec: segment.startSec,
@@ -776,6 +834,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         };
 
         pendingSeekTargetRef.current = segment.startSec;
+        seekFloorSecRef.current = segment.startSec;
         try {
           audio.currentTime = segment.startSec;
         } catch {}
@@ -790,6 +849,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
             updateMediaSessionForAyah(ayah, activeQariId);
           }).catch((e) => {
             if (thisRequestId !== activeAyahRequestIdRef.current) return;
+            if (e.name === 'AbortError') return;
             if (e.name !== 'NotAllowedError') {
               fallbackToMinshawyAyah(ayah, thisRequestId);
             } else {
@@ -814,9 +874,9 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           const cachedRes = await audioCache.match(surahUrl);
           if (cachedRes) {
             isAudioCached = true;
-            if (cachedRes.type !== 'opaque') {
+            if (cachedRes.ok && cachedRes.type !== 'opaque') {
               const blob = await cachedRes.blob();
-              if (blob && blob.size > 0) {
+              if (blob && blob.size >= 1024) {
                 audioBlobUrl = URL.createObjectURL(blob);
               }
             }
@@ -847,6 +907,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       loadedSurahSourceRef.current = { surahUrl, blobUrl: audioBlobUrl };
       surahRunRef.current = surahRun;
       currentSegmentRef.current = {
+        reciterId: reciterMeta.goldenQuranId,
         surah: ayah.surah.number,
         ayah: ayah.numberInSurah,
         startSec: segment.startSec,
@@ -871,6 +932,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       const startPlaybackAtSegment = () => {
         if (thisRequestId !== activeAyahRequestIdRef.current) return;
         pendingSeekTargetRef.current = segment.startSec;
+        seekFloorSecRef.current = segment.startSec;
         try {
           if (segment.startSec > 0) {
             audio.currentTime = segment.startSec;
@@ -882,6 +944,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           // Ensure seek stuck on mobile browsers that ignore seeks prior to play()
           if (segment.startSec > 0 && Math.abs(audio.currentTime - segment.startSec) > 0.5) {
             pendingSeekTargetRef.current = segment.startSec;
+            seekFloorSecRef.current = segment.startSec;
             try { audio.currentTime = segment.startSec; } catch {}
           } else {
             pendingSeekTargetRef.current = null;
@@ -892,6 +955,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           updateMediaSessionForAyah(ayah, activeQariId);
         }).catch((e) => {
           if (thisRequestId !== activeAyahRequestIdRef.current) return;
+          if (e.name === 'AbortError') return;
           if (!navigator.onLine) {
             setNetworkErrorNotification("تنبيه: تعذر تشغيل الصوت بسبب انقطاع الشبكة. يرجى الاتصال بالإنترنت أو تنزيل المقرئ من الإعدادات.");
             setIsLoadingAudio(false);
@@ -950,7 +1014,40 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       return;
     }
 
-    audio.onerror = async () => {
+    let triedDirectFallback = !preloadedBlobUrl;
+
+    const playDirectNetworkFallback = () => {
+      if (thisRequestId !== activeAyahRequestIdRef.current) return;
+      // Evict possibly corrupt blob/cache entry and stream directly from EveryAyah URL
+      const badBlob = preloadedBlobMapRef.current.get(audioUrl);
+      if (badBlob) {
+        preloadedBlobMapRef.current.delete(audioUrl);
+        try { URL.revokeObjectURL(badBlob); } catch {}
+      }
+      if ('caches' in window) {
+        caches.open('quran-audio-v1').then(c => c.delete(audioUrl)).catch(() => {});
+      }
+      triedDirectFallback = true;
+      audio.src = audioUrl;
+      audio.load();
+      applyPlaybackRate(audio);
+      audio.play().then(() => {
+        if (thisRequestId !== activeAyahRequestIdRef.current) return;
+        applyPlaybackRate(audio);
+        setIsLoadingAudio(false);
+        setIsPlaying(true);
+        updateMediaSessionForAyah(ayah, activeQariId);
+      }).catch((err) => {
+        if (thisRequestId !== activeAyahRequestIdRef.current) return;
+        if (err.name === 'AbortError') return;
+        if (err.name === 'NotAllowedError') {
+          setIsLoadingAudio(false);
+          setIsPlaying(false);
+        }
+      });
+    };
+
+    audio.onerror = () => {
       if (thisRequestId !== activeAyahRequestIdRef.current) return;
       if (!navigator.onLine) {
         setNetworkErrorNotification("تنبيه: تعذر تشغيل الصوت بسبب انقطاع الاتصال بالشبكة. يرجى الاتصال بالإنترنت أو تنزيل المقرئ مسبقاً من الإعدادات.");
@@ -959,11 +1056,33 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         setPlayingTaskId(null);
         return;
       }
+      // First retry with direct network URL if blob failed (never skip the ayah!)
+      if (!triedDirectFallback) {
+        playDirectNetworkFallback();
+        return;
+      }
       const qariNow = normalizeSavedQari(localStorage.getItem('quran_qari'));
       if (qariNow !== 'Minshawy_Murattal_128kbps') {
         fallbackToMinshawyAyah(ayah, thisRequestId);
       } else {
-        handleAudioEndedRef.current();
+        // Retry once after a short delay instead of silently skipping an ayah
+        window.setTimeout(() => {
+          if (thisRequestId !== activeAyahRequestIdRef.current) return;
+          audio.src = audioUrl;
+          audio.load();
+          applyPlaybackRate(audio);
+          audio.play().then(() => {
+            if (thisRequestId !== activeAyahRequestIdRef.current) return;
+            applyPlaybackRate(audio);
+            setIsLoadingAudio(false);
+            setIsPlaying(true);
+          }).catch(() => {
+            if (thisRequestId === activeAyahRequestIdRef.current) {
+              setIsLoadingAudio(false);
+              setIsPlaying(false);
+            }
+          });
+        }, 450);
       }
     };
 
@@ -985,6 +1104,23 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       updateMediaSessionForAyah(ayah, activeQariId);
     }).catch(e => {
       if (thisRequestId !== activeAyahRequestIdRef.current) return;
+      // AbortError happens transiently when audio.load() interrupts play() — retry on canplay instead of skipping!
+      if (e.name === 'AbortError') {
+        const onReadyRetry = () => {
+          audio.removeEventListener('canplay', onReadyRetry);
+          if (thisRequestId !== activeAyahRequestIdRef.current) return;
+          applyPlaybackRate(audio);
+          audio.play().then(() => {
+            if (thisRequestId !== activeAyahRequestIdRef.current) return;
+            applyPlaybackRate(audio);
+            setIsLoadingAudio(false);
+            setIsPlaying(true);
+            updateMediaSessionForAyah(ayah, activeQariId);
+          }).catch(() => {});
+        };
+        audio.addEventListener('canplay', onReadyRetry, { once: true });
+        return;
+      }
       if (!navigator.onLine) {
         setNetworkErrorNotification("تنبيه: تعذر تشغيل الصوت بسبب انقطاع الشبكة. يرجى الاتصال بالإنترنت أو تنزيل المقرئ من الإعدادات.");
         setIsLoadingAudio(false);
@@ -992,11 +1128,13 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         setPlayingTaskId(null);
         return;
       }
-      if (e.name !== 'NotAllowedError') {
-        handleAudioEndedRef.current();
-      } else {
+      if (e.name === 'NotAllowedError') {
         setIsLoadingAudio(false);
         setIsPlaying(false);
+        return;
+      }
+      if (!triedDirectFallback) {
+        playDirectNetworkFallback();
       }
     });
   };
@@ -1202,6 +1340,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     const ayahs = activeAyahsRef.current;
     if (ayahs.length === 0) return;
     seamlessSyncedIndexRef.current = null;
+    endedHandledRequestIdRef.current = -1;
     if (surahRunRef.current) {
       surahRunRef.current.boundaryHandled = false;
     }
@@ -1211,9 +1350,11 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         if (seg) {
           seg.endedFired = false;
           pendingSeekTargetRef.current = seg.startSec;
+          seekFloorSecRef.current = seg.startSec;
           audioRef.current.currentTime = seg.startSec;
         } else {
           pendingSeekTargetRef.current = 0;
+          seekFloorSecRef.current = null;
           audioRef.current.currentTime = 0;
         }
         applyPlaybackRate(audioRef.current);
@@ -1261,24 +1402,33 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   };
 
   const updatePlaybackSettings = (qari?: string, speedStr?: string) => {
-    if (qari) {
-      const normalized = normalizeSavedQari(qari);
-      localStorage.setItem('quran_qari', normalized);
-      setCurrentQari(normalized);
-      resetSurahSegmentState();
-      clearPreloadedBlobs();
-      const ayahs = activeAyahsRef.current;
-      const idx = playingAyahIndexRef.current;
-      if (playingTaskId && ayahs.length > 0 && idx < ayahs.length) {
-        loadAndPlayAudio(ayahs[idx], idx);
-      }
-    }
     if (speedStr) {
       localStorage.setItem('quran_speed', speedStr);
       setCurrentSpeed(speedStr);
       const speed = parseFloat(speedStr) || 1.0;
       currentSpeedRef.current = speed;
       applyPlaybackRate(audioRef.current);
+    }
+    if (qari) {
+      const normalized = normalizeSavedQari(qari);
+      localStorage.setItem('quran_qari', normalized);
+      setCurrentQari(normalized);
+
+      // Immediately pause & invalidate any in-flight/ended event from the previous reciter
+      ++activeAyahRequestIdRef.current;
+      endedHandledRequestIdRef.current = -1;
+      if (audioRef.current) {
+        audioRef.current.onerror = null;
+        audioRef.current.pause();
+      }
+      resetSurahSegmentState();
+      clearPreloadedBlobs();
+
+      const ayahs = activeAyahsRef.current;
+      const idx = playingAyahIndexRef.current;
+      if (playingTaskIdRef.current && ayahs.length > 0 && idx < ayahs.length) {
+        loadAndPlayAudio(ayahs[idx], idx);
+      }
     }
   };
 
