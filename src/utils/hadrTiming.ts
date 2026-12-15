@@ -3,6 +3,8 @@ export interface AyahTimingSegment {
   startSec: number;
   /** null means play to the natural end of the surah MP3 file (last ayah of the surah) */
   endSec: number | null;
+  /** Numeric end timestamp from timing table (useful for progress calculation on the final ayah) */
+  nominalEndSec: number;
 }
 
 type TimingsBySurah = Record<string, number[]>;
@@ -35,6 +37,9 @@ async function importTimingChunk(reciterId: number): Promise<TimingsBySurah> {
 
 /**
  * Lazily loads and caches the code-split 114-surah ayah timing table for an official Hadr reciter.
+ * Each surah array contains the exact END timestamp (in seconds) of each ayah:
+ *   Ayah 1 -> [0, ends[0]]
+ *   Ayah k -> [ends[k - 2], ends[k - 1]]
  */
 export async function loadGoldenQuranTimings(reciterId: number): Promise<TimingsBySurah> {
   const cached = memoryTimingsMap.get(reciterId);
@@ -57,25 +62,44 @@ export async function loadGoldenQuranTimings(reciterId: number): Promise<Timings
   }
 }
 
+export async function getGoldenQuranSurahEnds(
+  reciterId: number,
+  surahNumber: number
+): Promise<number[] | null> {
+  const timingsBySurah = await loadGoldenQuranTimings(reciterId);
+  const surahEnds = timingsBySurah[String(surahNumber)];
+  if (!Array.isArray(surahEnds) || surahEnds.length === 0) return null;
+  return surahEnds;
+}
+
+export function getSegmentFromSurahEnds(
+  surahEnds: number[],
+  ayahNumber: number
+): AyahTimingSegment | null {
+  const idx = ayahNumber - 1;
+  if (idx < 0 || idx >= surahEnds.length) return null;
+
+  const startSec = idx === 0 ? 0 : surahEnds[idx - 1];
+  const nominalEndSec = surahEnds[idx];
+  if (typeof startSec !== 'number' || !isFinite(startSec) || typeof nominalEndSec !== 'number' || !isFinite(nominalEndSec)) {
+    return null;
+  }
+
+  const isLastAyahOfSurah = idx === surahEnds.length - 1;
+  return {
+    ayah: ayahNumber,
+    startSec,
+    endSec: isLastAyahOfSurah ? null : nominalEndSec,
+    nominalEndSec: Math.max(startSec + 0.05, nominalEndSec),
+  };
+}
+
 export async function getGoldenQuranAyahSegment(
   reciterId: number,
   surahNumber: number,
   ayahNumber: number
 ): Promise<AyahTimingSegment | null> {
-  const timingsBySurah = await loadGoldenQuranTimings(reciterId);
-  const surahStarts = timingsBySurah[String(surahNumber)];
-  if (!Array.isArray(surahStarts) || surahStarts.length === 0) return null;
-
-  const idx = ayahNumber - 1;
-  if (idx < 0 || idx >= surahStarts.length) return null;
-
-  const startSec = surahStarts[idx];
-  const endSec = idx + 1 < surahStarts.length ? surahStarts[idx + 1] : null;
-  if (typeof startSec !== 'number' || !isFinite(startSec)) return null;
-
-  return {
-    ayah: ayahNumber,
-    startSec,
-    endSec: typeof endSec === 'number' && isFinite(endSec) && endSec > startSec ? endSec : null,
-  };
+  const surahEnds = await getGoldenQuranSurahEnds(reciterId, surahNumber);
+  if (!surahEnds) return null;
+  return getSegmentFromSurahEnds(surahEnds, ayahNumber);
 }

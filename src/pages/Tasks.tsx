@@ -196,7 +196,7 @@ const getAyahEstimatedDuration = (ayah: AyahInfo, qari: string, speedStr: string
   else if (qari === 'Yasser_Salameh_Hadr') baseSecondsPerWord = 1.0;
 
   const speed = parseFloat(speedStr) || 1.0;
-  return Math.max(2.0, (wordCount * baseSecondsPerWord) / speed);
+  return Math.max(0.5, (wordCount * baseSecondsPerWord) / speed);
 };
 
 const getPlayedAndTotalDuration = (

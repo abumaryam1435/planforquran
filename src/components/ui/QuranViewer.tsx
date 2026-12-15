@@ -548,18 +548,85 @@ export function QuranViewer({
   const currentPage = effectivePages[effectivePageIndex];
   const { hizbText: currentHizbText } = getJuzAndHizbOfPage(currentPage);
 
-  // Preload adjacent pages for instant zero-latency page turns
+  // Helper to fetch & cache word coordinates for any page (used both for current page and lookahead preloading)
+  const fetchAndCacheWordsForPage = useCallback(async (pageNum: number): Promise<any[] | null> => {
+    if (memoryWordsCache[pageNum]) {
+      return memoryWordsCache[pageNum];
+    }
+
+    try {
+      const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${pageNum}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
+      let wordsData: any = null;
+
+      if ('caches' in window) {
+        try {
+          const cache = await caches.open('quran-words-v2');
+          const cachedRes = await cache.match(wordsUrl);
+          if (cachedRes) {
+            wordsData = await cachedRes.json();
+          }
+        } catch {}
+      }
+
+      if (!wordsData && navigator.onLine) {
+        const response = await fetch(wordsUrl);
+        if (response.ok) {
+          wordsData = await response.json();
+          if (wordsData && 'caches' in window) {
+            try {
+              const cache = await caches.open('quran-words-v2');
+              await cache.put(wordsUrl, new Response(JSON.stringify(wordsData)));
+            } catch {}
+          }
+        }
+      }
+
+      if (wordsData && wordsData.verses) {
+        const wordsList: any[] = [];
+        for (const verse of wordsData.verses) {
+          const [surahNum, verseNum] = verse.verse_key.split(':').map(Number);
+          if (verse.words) {
+            for (const w of verse.words) {
+              if (w.page_number && Number(w.page_number) !== pageNum) {
+                continue;
+              }
+              wordsList.push({
+                id: w.id,
+                position: w.position,
+                text_uthmani: w.text_uthmani,
+                char_type_name: w.char_type_name,
+                line_number: w.line_number,
+                verse_key: verse.verse_key,
+                verse_number: verseNum,
+                surah_number: surahNum
+              });
+            }
+          }
+        }
+        if (wordsList.length > 0) {
+          memoryWordsCache[pageNum] = wordsList;
+          return wordsList;
+        }
+      }
+    } catch {}
+    return null;
+  }, []);
+
+  // Preload adjacent pages (both images and exact word highlight coordinates) for instant zero-latency page turns
   useEffect(() => {
-    if (!currentPage) return;
+    if (!currentPage || !isOpen) return;
     const preloadList = [currentPage + 1, currentPage - 1, currentPage + 2];
     preloadList.forEach(p => {
       if (p >= 1 && p <= 604) {
         const url = getPageImageUrl(p, 0);
         const img = new Image();
         img.src = url;
+        if (!memoryWordsCache[p]) {
+          void fetchAndCacheWordsForPage(p);
+        }
       }
     });
-  }, [currentPage]);
+  }, [currentPage, isOpen, fetchAndCacheWordsForPage]);
 
   const isWholeQuran = useMemo(() => {
     return !!(
@@ -585,94 +652,41 @@ export function QuranViewer({
     return getActiveVersesForPageAndTask(currentPage, taskTitle);
   }, [currentPage, verseRanges, taskTitle, isFreeReading, isWholeQuran]);
 
-  const [quranWords, setQuranWords] = useState<any[] | null>(null);
+  const [quranWordsState, setQuranWordsState] = useState<{ page: number; words: any[] } | null>(null);
+
+  // Read synchronously from memoryWordsCache so page turns have zero-frame highlight delay
+  const quranWords = useMemo(() => {
+    if (!currentPage) return null;
+    if (memoryWordsCache[currentPage]) return memoryWordsCache[currentPage];
+    if (quranWordsState && quranWordsState.page === currentPage) return quranWordsState.words;
+    return null;
+  }, [currentPage, quranWordsState]);
 
   // Fetch words from Quran.com to refine line coordinates and word bounds
   useEffect(() => {
     if (!currentPage || !isOpen) return;
 
+    if (memoryWordsCache[currentPage]) {
+      setLoadingText(false);
+      return;
+    }
+
     let isMounted = true;
-    const fetchPageWords = async () => {
-      if (memoryWordsCache[currentPage]) {
-        if (isMounted) {
-          setQuranWords(memoryWordsCache[currentPage]);
-          setLoadingText(false);
+    setLoadingText(true);
+    fetchAndCacheWordsForPage(currentPage)
+      .then((wordsList) => {
+        if (isMounted && wordsList) {
+          setQuranWordsState({ page: currentPage, words: wordsList });
         }
-        return;
-      }
-
-      setQuranWords(null);
-      setLoadingText(true);
-      try {
-        const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${currentPage}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
-        let wordsData: any = null;
-
-        if ('caches' in window) {
-          try {
-            const cache = await caches.open('quran-words-v2');
-            const cachedRes = await cache.match(wordsUrl);
-            if (cachedRes) {
-              wordsData = await cachedRes.json();
-            }
-          } catch (cacheErr) {
-            console.warn('Words cache read error:', cacheErr);
-          }
-        }
-
-        if (!wordsData) {
-          const response = await fetch(wordsUrl);
-          if (response.ok) {
-            wordsData = await response.json();
-            if (wordsData && 'caches' in window) {
-              try {
-                const cache = await caches.open('quran-words-v2');
-                await cache.put(wordsUrl, new Response(JSON.stringify(wordsData)));
-              } catch (cacheStoreErr) {
-                console.warn('Words cache store error:', cacheStoreErr);
-              }
-            }
-          }
-        }
-
-        if (isMounted && wordsData && wordsData.verses) {
-          const wordsList: any[] = [];
-          for (const verse of wordsData.verses) {
-            const [surahNum, verseNum] = verse.verse_key.split(':').map(Number);
-            if (verse.words) {
-              for (const w of verse.words) {
-                if (w.page_number && Number(w.page_number) !== currentPage) {
-                  continue;
-                }
-                wordsList.push({
-                  id: w.id,
-                  position: w.position,
-                  text_uthmani: w.text_uthmani,
-                  char_type_name: w.char_type_name,
-                  line_number: w.line_number,
-                  verse_key: verse.verse_key,
-                  verse_number: verseNum,
-                  surah_number: surahNum
-                });
-              }
-            }
-          }
-          if (wordsList.length > 0) {
-            setQuranWords(wordsList);
-            memoryWordsCache[currentPage] = wordsList;
-          }
-        }
-      } catch (err) {
-        console.warn('Could not fetch word boundaries, using mathematical layout:', err);
-      } finally {
+      })
+      .finally(() => {
         if (isMounted) setLoadingText(false);
-      }
-    };
+      });
 
-    fetchPageWords();
     return () => {
       isMounted = false;
     };
-  }, [currentPage, isOpen]);
+  }, [currentPage, isOpen, fetchAndCacheWordsForPage]);
 
   // Compute Ayah Segments and Line Highlight Rectangles
   const pageSegments = useMemo(() => {
