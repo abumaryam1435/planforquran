@@ -3033,35 +3033,47 @@ export default function Settings() {
                 <label className="text-xs text-gray-400 dark:text-gray-500 block font-bold">
                   المقرئ المفضل (رواية حفص عن عاصم):
                 </label>
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    isHadrReciter(selectedQari)
-                      ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                      : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
-                  }`}
-                >
-                  {isHadrReciter(selectedQari) ? "قراءة الحدر (سريعة)" : "قراءة مرتلة"}
-                </span>
+                {HADR_RECITERS.length > 0 && (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      isHadrReciter(selectedQari)
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
+                    }`}
+                  >
+                    {isHadrReciter(selectedQari) ? "قراءة الحدر (سريعة)" : "قراءة مرتلة"}
+                  </span>
+                )}
               </div>
               <select
                 value={selectedQari}
                 onChange={(e) => handleQariChange(e.target.value)}
                 className="w-full text-xs bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-100 dark:border-white/5 rounded-xl p-2.5 outline-none font-bold cursor-pointer"
               >
-                <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
-                  {MURATTAL_RECITERS.map((q) => (
+                {HADR_RECITERS.length > 0 ? (
+                  <>
+                    <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
+                      {MURATTAL_RECITERS.map((q) => (
+                        <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
+                          {q.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
+                      {HADR_RECITERS.map((q) => (
+                        <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
+                          {q.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                ) : (
+                  MURATTAL_RECITERS.map((q) => (
                     <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
                       {q.name}
                     </option>
-                  ))}
-                </optgroup>
-                <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-[#1A1A1A] font-bold">
-                  {HADR_RECITERS.map((q) => (
-                    <option key={q.id} value={q.id} className="dark:bg-[#1A1A1A]">
-                      {q.name}
-                    </option>
-                  ))}
-                </optgroup>
+                  ))
+                )}
               </select>
             </div>
 

@@ -17,8 +17,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { generateAyahCardCanvas } from '../../utils/generateAyahCardCanvas';
-import { RECITERS_LIST, MURATTAL_RECITERS, HADR_RECITERS, getReciterById, normalizeSavedQari } from '../../utils/offlineDownloadManager';
-import { fetchSurahAyahTimings, getMp3QuranSurahAudioUrl, sliceSurahAudioRange } from '../../utils/mp3quranTiming';
+import { RECITERS_LIST, MURATTAL_RECITERS, getReciterById, normalizeSavedQari } from '../../utils/offlineDownloadManager';
 import { getVersesRangeText } from '../../utils/offlineQuranData';
 
 export interface AyahShareTarget {
@@ -46,9 +45,11 @@ export const AyahShareModal: React.FC<AyahShareModalProps> = ({ isOpen, onClose,
   // Card theme
   const [cardTheme, setCardTheme] = useState<CardTheme>('emerald');
 
-  // Qari selection
+  // Qari selection (audio/video clip merging requires CORS-enabled per-ayah MP3 reciters)
   const [selectedQari, setSelectedQari] = useState<string>(() => {
-    return normalizeSavedQari(localStorage.getItem('quran_qari'));
+    const saved = normalizeSavedQari(localStorage.getItem('quran_qari'));
+    const meta = getReciterById(saved);
+    return meta?.source === 'goldenquran_timing' ? 'Minshawy_Murattal_128kbps' : saved;
   });
 
   // Preview & generated states
@@ -154,39 +155,6 @@ export const AyahShareModal: React.FC<AyahShareModalProps> = ({ isOpen, onClose,
   // Pre-fetch single or sequence audio when audio/video tab is chosen
   const fetchCombinedAudioBlob = async (): Promise<{ blob: Blob; url: string; duration: number }> => {
     if (!target) throw new Error('No target');
-
-    const reciterMeta = getReciterById(selectedQari);
-
-    // Handle surah-based timed reciters (e.g., Sheikh Ahmed Deban) by fetching surah MP3 + slicing exact ayah timings
-    if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranReadId && reciterMeta.mp3quranBaseUrl) {
-      setGenerationProgress('جاري تجهيز تلاوة الآيات بدقة...');
-      const timings = await fetchSurahAyahTimings(reciterMeta.mp3quranReadId, target.surah);
-      const startSeg = timings.find((t) => t.ayah === target.startAyah);
-      const endSeg = timings.find((t) => t.ayah === target.endAyah);
-      if (!startSeg || !endSeg) {
-        throw new Error('تعذر تحديد توقيت الآية لهذا القارئ');
-      }
-
-      const surahUrl = getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, target.surah);
-      let res: Response | null = null;
-      if ('caches' in window) {
-        try {
-          const cache = await caches.open('quran-audio-v1');
-          res = (await cache.match(surahUrl)) || null;
-        } catch {}
-      }
-      if (!res) {
-        setGenerationProgress('جاري تحميل الصوت من السورة...');
-        res = await fetch(surahUrl);
-      }
-      if (!res.ok) throw new Error('تعذر تحميل الصوت لهذا القارئ');
-
-      const surahBlob = await res.blob();
-      setGenerationProgress('جاري قص مقطع الآيات المحددة...');
-      const { blob: slicedBlob, duration } = await sliceSurahAudioRange(surahBlob, startSeg.startSec, endSeg.endSec);
-      const audioUrl = URL.createObjectURL(slicedBlob);
-      return { blob: slicedBlob, url: audioUrl, duration };
-    }
 
     const urls: string[] = [];
     for (let a = target.startAyah; a <= target.endAyah; a++) {
@@ -779,20 +747,11 @@ export const AyahShareModal: React.FC<AyahShareModalProps> = ({ isOpen, onClose,
                     onChange={(e) => setSelectedQari(e.target.value)}
                     className="w-full text-xs sm:text-sm bg-gray-50 dark:bg-neutral-800 dark:text-white border border-gray-200 dark:border-white/10 rounded-xl p-2.5 outline-none font-bold cursor-pointer"
                   >
-                    <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-neutral-900">
-                      {MURATTAL_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="dark:bg-neutral-900">
-                          {q.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-neutral-900">
-                      {HADR_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="dark:bg-neutral-900">
-                          {q.name}
-                        </option>
-                      ))}
-                    </optgroup>
+                    {MURATTAL_RECITERS.map((q) => (
+                      <option key={q.id} value={q.id} className="dark:bg-neutral-900">
+                        {q.name}
+                      </option>
+                    ))}
                   </select>
 
                   <div className="pt-2 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 border-t border-gray-100 dark:border-white/5">
@@ -986,20 +945,11 @@ export const AyahShareModal: React.FC<AyahShareModalProps> = ({ isOpen, onClose,
                           }}
                           className="w-full bg-white dark:bg-neutral-800 dark:text-white border border-gray-200 dark:border-white/10 rounded-xl p-2 outline-none font-bold cursor-pointer"
                         >
-                          <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)" className="dark:bg-neutral-900">
-                            {MURATTAL_RECITERS.map((q) => (
-                              <option key={q.id} value={q.id} className="dark:bg-neutral-900">
-                                {q.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)" className="dark:bg-neutral-900">
-                            {HADR_RECITERS.map((q) => (
-                              <option key={q.id} value={q.id} className="dark:bg-neutral-900">
-                                {q.name}
-                              </option>
-                            ))}
-                          </optgroup>
+                          {MURATTAL_RECITERS.map((q) => (
+                            <option key={q.id} value={q.id} className="dark:bg-neutral-900">
+                              {q.name}
+                            </option>
+                          ))}
                         </select>
                       </div>
 

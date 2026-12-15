@@ -3,7 +3,7 @@ import { AyahInfo, fetchActiveAyahsForTask } from '../utils/ayahFetcher';
 import { SURAH_METADATAList } from '../utils/quranPageMapping';
 import { getAudioSrc } from '../utils/offlineCache';
 import { getReciterById, getReciterName, normalizeSavedQari } from '../utils/offlineDownloadManager';
-import { getAyahTimingSegment, getMp3QuranSurahAudioUrl } from '../utils/mp3quranTiming';
+import { getGoldenQuranAyahSegment, getGoldenQuranSurahAudioUrl } from '../utils/hadrTiming';
 import { Task } from '../types';
 import { WifiOff } from 'lucide-react';
 
@@ -60,7 +60,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     surah: number;
     ayah: number;
     startSec: number;
-    endSec: number;
+    endSec: number | null;
     surahUrl: string;
     endedFired: boolean;
   } | null>(null);
@@ -120,11 +120,17 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
 
     const seg = currentSegmentRef.current;
     if (seg) {
-      const segDuration = Math.max(0.1, seg.endSec - seg.startSec);
+      const effectiveEnd =
+        seg.endSec !== null
+          ? seg.endSec
+          : isFinite(audio.duration) && audio.duration > seg.startSec
+          ? audio.duration
+          : seg.startSec + 10;
+      const segDuration = Math.max(0.1, effectiveEnd - seg.startSec);
       const prog = Math.min(100, Math.max(0, ((audio.currentTime - seg.startSec) / segDuration) * 100));
       setAudioProgress(isNaN(prog) ? 0 : prog);
 
-      if (!seg.endedFired && !audio.paused && audio.currentTime >= seg.endSec - 0.05) {
+      if (seg.endSec !== null && !seg.endedFired && !audio.paused && audio.currentTime >= seg.endSec - 0.05) {
         seg.endedFired = true;
         handleAudioEndedRef.current();
       }
@@ -197,7 +203,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     const interval = window.setInterval(() => {
       const audio = audioRef.current;
       const seg = currentSegmentRef.current;
-      if (!audio || !seg || seg.endedFired || audio.paused) return;
+      if (!audio || !seg || seg.endSec === null || seg.endedFired || audio.paused) return;
       if (audio.currentTime >= seg.endSec - 0.05) {
         seg.endedFired = true;
         handleAudioEndedRef.current();
@@ -279,10 +285,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     const speed = parseFloat(localStorage.getItem('quran_speed') || '1.0');
 
     // =========================================================================
-    // Mode 1: Surah MP3 + Millisecond Ayah Timings (e.g., Sheikh Ahmed Deban)
+    // Mode 1: Official Hadr Surah MP3 + Bundled Ayah Timings (Golden Quran CDN)
     // =========================================================================
-    if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranReadId && reciterMeta.mp3quranBaseUrl) {
-      const surahUrl = getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, ayah.surah.number);
+    if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
+      const surahUrl = getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, ayah.surah.number);
       const isSameSurahLoaded =
         loadedSurahSourceRef.current?.surahUrl === surahUrl &&
         audio.src &&
@@ -295,7 +301,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
 
       let segment = null;
       try {
-        segment = await getAyahTimingSegment(reciterMeta.mp3quranReadId, ayah.surah.number, ayah.numberInSurah);
+        segment = await getGoldenQuranAyahSegment(reciterMeta.goldenQuranId, ayah.surah.number, ayah.numberInSurah);
       } catch (err) {
         if (thisRequestId !== activeAyahRequestIdRef.current) return;
         if (!navigator.onLine) {
@@ -359,7 +365,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         return;
       }
 
-      // Different surah (or initial load): check CacheStorage first, otherwise stream via HTTP Range
+      // Different surah (or initial load): check CacheStorage first, otherwise stream directly via HTTP Range
       let isAudioCached = false;
       let audioBlobUrl: string | null = null;
       if ('caches' in window) {
@@ -368,9 +374,11 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           const cachedRes = await audioCache.match(surahUrl);
           if (cachedRes) {
             isAudioCached = true;
-            const blob = await cachedRes.blob();
-            if (blob && blob.size > 0) {
-              audioBlobUrl = URL.createObjectURL(blob);
+            if (cachedRes.type !== 'opaque') {
+              const blob = await cachedRes.blob();
+              if (blob && blob.size > 0) {
+                audioBlobUrl = URL.createObjectURL(blob);
+              }
             }
           }
         } catch {}

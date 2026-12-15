@@ -1518,20 +1518,30 @@ export function QuranViewer({
                     onChange={e => updatePlaybackSettings(e.target.value, undefined)}
                     className="text-[10px] font-bold bg-transparent border-none text-amber-800 dark:text-amber-200 outline-none cursor-pointer pr-1 max-w-[120px]"
                   >
-                    <optgroup label="القراء المرتلون (حفص)" className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
-                      {MURATTAL_RECITERS.map((q) => (
+                    {HADR_RECITERS.length > 0 ? (
+                      <>
+                        <optgroup label="القراء المرتلون (حفص)" className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                          {MURATTAL_RECITERS.map((q) => (
+                            <option key={q.id} value={q.id} className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                              {q.shortName}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="قراء الحدر (حفص)" className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                          {HADR_RECITERS.map((q) => (
+                            <option key={q.id} value={q.id} className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
+                              {q.shortName}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      MURATTAL_RECITERS.map((q) => (
                         <option key={q.id} value={q.id} className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
                           {q.shortName}
                         </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="قراء الحدر (حفص)" className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
-                      {HADR_RECITERS.map((q) => (
-                        <option key={q.id} value={q.id} className="bg-white dark:bg-[#1A1A1A] text-gray-800 dark:text-gray-100">
-                          {q.shortName}
-                        </option>
-                      ))}
-                    </optgroup>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>

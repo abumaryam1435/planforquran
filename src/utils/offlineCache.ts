@@ -1,6 +1,6 @@
 import { AyahInfo } from './ayahFetcher';
 import { getReciterById, normalizeSavedQari } from './offlineDownloadManager';
-import { getMp3QuranSurahAudioUrl, getMp3QuranTimingUrl } from './mp3quranTiming';
+import { getGoldenQuranSurahAudioUrl } from './hadrTiming';
 
 const PAGES_CACHE = 'quran-pages-v1';
 const IMAGES_CACHE = 'quran-images-v1';
@@ -191,16 +191,12 @@ export async function getUncachedPages(checkAudio: boolean): Promise<number[]> {
           const ayahs: AyahInfo[] = pageData.data.ayahs;
           const qari = normalizeSavedQari(localStorage.getItem('quran_qari'));
           const reciterMeta = getReciterById(qari);
-          if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranReadId && reciterMeta.mp3quranBaseUrl) {
+          if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
             const surahNums = Array.from(new Set(ayahs.map((a) => a.surah.number)));
             for (const sNum of surahNums) {
-              const surahUrl = getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, sNum);
-              const timingUrl = getMp3QuranTimingUrl(reciterMeta.mp3quranReadId, sNum);
-              const [cachedAudio, cachedTiming] = await Promise.all([
-                audioCache.match(surahUrl),
-                audioCache.match(timingUrl),
-              ]);
-              if (!cachedAudio || !cachedTiming) {
+              const surahUrl = getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, sNum);
+              const cachedAudio = await audioCache.match(surahUrl);
+              if (!cachedAudio) {
                 isFullyCached = false;
                 break;
               }
@@ -268,8 +264,8 @@ export async function getPageImageSrc(page: number, fallbackStep: number = 0): P
 export async function getAudioSrc(surah: number, ayah: number): Promise<string> {
   const qari = typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
   const reciterMeta = getReciterById(qari);
-  if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranBaseUrl) {
-    return getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, surah);
+  if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
+    return getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, surah);
   }
   const defaultUrl = `https://everyayah.com/data/${qari}/${String(surah).padStart(3, '0')}${String(ayah).padStart(3, '0')}.mp3`;
   return defaultUrl;
@@ -465,17 +461,14 @@ export async function downloadPagesAndAudio(
           const qari = typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
           const reciterMeta = getReciterById(qari);
 
-          if (reciterMeta?.source === 'mp3quran_timing' && reciterMeta.mp3quranReadId && reciterMeta.mp3quranBaseUrl) {
-            const surahAudioUrl = getMp3QuranSurahAudioUrl(reciterMeta.mp3quranBaseUrl, ayah.surah.number);
-            const timingUrl = getMp3QuranTimingUrl(reciterMeta.mp3quranReadId, ayah.surah.number);
+          if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
+            const surahAudioUrl = getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, ayah.surah.number);
             try {
-              if (!(await audioCache.match(timingUrl))) {
-                const timingRes = await fetch(timingUrl, { signal });
-                if (timingRes.ok) await audioCache.put(timingUrl, timingRes);
-              }
               if (!(await audioCache.match(surahAudioUrl))) {
-                const audioRes = await fetch(surahAudioUrl, { signal });
-                if (audioRes.ok) await audioCache.put(surahAudioUrl, audioRes);
+                const audioRes = await fetch(surahAudioUrl, { mode: 'no-cors', signal });
+                if (audioRes.ok || audioRes.type === 'opaque') {
+                  await audioCache.put(surahAudioUrl, audioRes);
+                }
               }
             } catch (err: any) {
               if (err.name === 'AbortError') throw err;

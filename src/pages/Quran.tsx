@@ -527,31 +527,41 @@ export default function Quran() {
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-xs font-bold text-gray-600 dark:text-gray-300 block">القارئ (رواية حفص عن عاصم)</label>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isHadrReciter(currentQari)
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                          }`}
-                        >
-                          {isHadrReciter(currentQari) ? 'قراءة الحدر' : 'تلاوة مرتلة'}
-                        </span>
+                        {HADR_RECITERS.length > 0 && (
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              isHadrReciter(currentQari)
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                            }`}
+                          >
+                            {isHadrReciter(currentQari) ? 'قراءة الحدر' : 'تلاوة مرتلة'}
+                          </span>
+                        )}
                       </div>
                       <select 
                         value={currentQari}
                         onChange={(e) => updatePlaybackSettings(e.target.value, undefined)}
                         className="w-full bg-gray-50 dark:bg-[#111] border border-gray-200 dark:border-zinc-800 rounded-lg p-2 text-sm focus:ring-2 focus:ring-amber-500"
                       >
-                        <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)">
-                          {MURATTAL_RECITERS.map((q) => (
+                        {HADR_RECITERS.length > 0 ? (
+                          <>
+                            <optgroup label="القراء المرتلون (تلاوة مرتلة - حفص عن عاصم)">
+                              {MURATTAL_RECITERS.map((q) => (
+                                <option key={q.id} value={q.id}>{q.name}</option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)">
+                              {HADR_RECITERS.map((q) => (
+                                <option key={q.id} value={q.id}>{q.name}</option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          MURATTAL_RECITERS.map((q) => (
                             <option key={q.id} value={q.id}>{q.name}</option>
-                          ))}
-                        </optgroup>
-                        <optgroup label="قراء الحدر (تلاوة سريعة للمراجعة - حفص عن عاصم)">
-                          {HADR_RECITERS.map((q) => (
-                            <option key={q.id} value={q.id}>{q.name}</option>
-                          ))}
-                        </optgroup>
+                          ))
+                        )}
                       </select>
                     </div>
 

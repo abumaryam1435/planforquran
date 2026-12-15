@@ -1,14 +1,13 @@
 import { SURAH_METADATAList } from './quranPageMapping';
-import { getMp3QuranSurahAudioUrl, getMp3QuranTimingUrl } from './mp3quranTiming';
+import { getGoldenQuranSurahAudioUrl, getGoldenQuranTimingJsonUrl } from './hadrTiming';
 
 export interface ReciterItem {
   id: string;
   name: string;
   shortName: string;
   style: 'murattal' | 'hadr';
-  source?: 'everyayah' | 'mp3quran_timing';
-  mp3quranReadId?: number;
-  mp3quranBaseUrl?: string;
+  source?: 'everyayah' | 'goldenquran_timing';
+  goldenQuranId?: number;
 }
 
 export const MURATTAL_RECITERS: ReciterItem[] = [
@@ -17,23 +16,33 @@ export const MURATTAL_RECITERS: ReciterItem[] = [
   { id: 'Abdul_Basit_Murattal_64kbps', name: 'الشيخ عبد الباسط عبد الصمد (مرتل)', shortName: 'عبد الباسط', style: 'murattal' },
   { id: 'Ayman_Sowaid_64kbps', name: 'الشيخ الدكتور أيمن سويد (مرتل)', shortName: 'أيمن سويد', style: 'murattal' },
   { id: 'Muhammad_Ayyoub_128kbps', name: 'الشيخ محمد أيوب (مرتل)', shortName: 'محمد أيوب', style: 'murattal' },
-  { id: 'Ghamadi_40kbps', name: 'الشيخ سعد الغامدي (مرتل)', shortName: 'الغامدي', style: 'murattal' },
-  { id: 'MaherAlMuaiqly128kbps', name: 'الشيخ ماهر المعيقلي (مرتل)', shortName: 'المعيقلي', style: 'murattal' },
 ];
 
 export const HADR_RECITERS: ReciterItem[] = [
   {
-    id: 'Ahmad_Deban_Hafs_mp3quran',
+    id: 'Ahmad_Deban_Hadr',
     name: 'الشيخ أحمد ديبان (حدر - حفص)',
     shortName: 'أحمد ديبان (حدر)',
     style: 'hadr',
-    source: 'mp3quran_timing',
-    mp3quranReadId: 265,
-    mp3quranBaseUrl: 'https://cdn.mp3quran.net/audio/ahmad-deeban/r1/',
+    source: 'goldenquran_timing',
+    goldenQuranId: 286,
   },
-  { id: 'Yaser_Salamah_128kbps', name: 'الشيخ ياسر سلامة (حدر - حفص)', shortName: 'ياسر سلامة (حدر)', style: 'hadr' },
-  { id: 'Muhsin_Al_Qasim_192kbps', name: 'الشيخ عبد المحسن القاسم (حدر - حفص)', shortName: 'القاسم (حدر)', style: 'hadr' },
-  { id: 'Nasser_Alqatami_128kbps', name: 'الشيخ ناصر القطامي (حدر - حفص)', shortName: 'القطامي (حدر)', style: 'hadr' },
+  {
+    id: 'Maher_Alwan_Hadr',
+    name: 'الشيخ ماهر علوان (حدر - حفص)',
+    shortName: 'ماهر علوان (حدر)',
+    style: 'hadr',
+    source: 'goldenquran_timing',
+    goldenQuranId: 288,
+  },
+  {
+    id: 'Yasser_Salameh_Hadr',
+    name: 'الشيخ ياسر سلامة (حدر - حفص)',
+    shortName: 'ياسر سلامة (حدر)',
+    style: 'hadr',
+    source: 'goldenquran_timing',
+    goldenQuranId: 290,
+  },
 ];
 
 export const RECITERS_LIST: ReciterItem[] = [
@@ -47,14 +56,15 @@ export const getReciterById = (qariId: string): ReciterItem | undefined =>
 export const normalizeSavedQari = (qariId: string | null | undefined): string => {
   if (!qariId) return 'Minshawy_Murattal_128kbps';
   if (qariId === 'Maher_Alwan_64kbps') {
-    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Muhammad_Ayyoub_128kbps');
-    return 'Muhammad_Ayyoub_128kbps';
+    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Maher_Alwan_Hadr');
+    return 'Maher_Alwan_Hadr';
   }
-  if (qariId === 'Saood_ash-Shuraym_128kbps' || qariId === 'Abdurrahmaan_As-Sudais_192kbps') {
-    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Ahmad_Deban_Hafs_mp3quran');
-    return 'Ahmad_Deban_Hafs_mp3quran';
+  if (qariId === 'Ahmad_Deban_Hafs_mp3quran') {
+    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Ahmad_Deban_Hadr');
+    return 'Ahmad_Deban_Hadr';
   }
   if (getReciterById(qariId)) return qariId;
+  if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Minshawy_Murattal_128kbps');
   return 'Minshawy_Murattal_128kbps';
 };
 
@@ -497,20 +507,27 @@ export async function startDetailedDownload(options: {
         statusMessage: `جاري حصر المقاطع الصوتية لتلاوة ${qariMeta.name}...`
       });
 
-      if (qariMeta.source === 'mp3quran_timing' && qariMeta.mp3quranReadId && qariMeta.mp3quranBaseUrl) {
-        // Surah-based audio + ayah timing JSONs (114 surahs)
+      if (qariMeta.source === 'goldenquran_timing' && qariMeta.goldenQuranId) {
+        // Surah-based official Hadr audio (114 surahs) + bundled timing JSON
         const totalSurahs = SURAH_METADATAList.length;
         const surahsToFetch: number[] = [];
         let cachedSurahs = 0;
 
+        // Ensure bundled timing JSON is cached
+        const timingJsonUrl = getGoldenQuranTimingJsonUrl(qariMeta.goldenQuranId);
+        try {
+          if (!(await audioCache.match(timingJsonUrl))) {
+            const tRes = await fetch(timingJsonUrl, { signal });
+            if (tRes.ok) await audioCache.put(timingJsonUrl, tRes);
+          }
+        } catch (e: any) {
+          if (e.name === 'AbortError') throw e;
+        }
+
         for (let s = 1; s <= totalSurahs; s++) {
-          const surahAudioUrl = getMp3QuranSurahAudioUrl(qariMeta.mp3quranBaseUrl, s);
-          const timingUrl = getMp3QuranTimingUrl(qariMeta.mp3quranReadId, s);
-          const [hasAudio, hasTiming] = await Promise.all([
-            audioCache.match(surahAudioUrl),
-            audioCache.match(timingUrl),
-          ]);
-          if (hasAudio && hasTiming) {
+          const surahAudioUrl = getGoldenQuranSurahAudioUrl(qariMeta.goldenQuranId, s);
+          const hasAudio = await audioCache.match(surahAudioUrl);
+          if (hasAudio) {
             cachedSurahs++;
           } else {
             surahsToFetch.push(s);
@@ -540,17 +557,14 @@ export async function startDetailedDownload(options: {
             }
 
             const surahNum = surahsToFetch[surahIdx++];
-            const surahAudioUrl = getMp3QuranSurahAudioUrl(qariMeta.mp3quranBaseUrl!, surahNum);
-            const timingUrl = getMp3QuranTimingUrl(qariMeta.mp3quranReadId!, surahNum);
+            const surahAudioUrl = getGoldenQuranSurahAudioUrl(qariMeta.goldenQuranId!, surahNum);
 
             try {
-              if (!(await audioCache.match(timingUrl))) {
-                const tRes = await fetch(timingUrl, { signal });
-                if (tRes.ok) await audioCache.put(timingUrl, tRes);
-              }
               if (!(await audioCache.match(surahAudioUrl))) {
-                const aRes = await fetch(surahAudioUrl, { signal });
-                if (aRes.ok) await audioCache.put(surahAudioUrl, aRes);
+                const aRes = await fetch(surahAudioUrl, { mode: 'no-cors', signal });
+                if (aRes.ok || aRes.type === 'opaque') {
+                  await audioCache.put(surahAudioUrl, aRes);
+                }
               }
             } catch (e: any) {
               if (e.name === 'AbortError') throw e;
