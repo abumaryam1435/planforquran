@@ -1,5 +1,5 @@
 import { SURAH_METADATAList } from './quranPageMapping';
-import { getGoldenQuranSurahAudioUrl, getGoldenQuranTimingJsonUrl } from './hadrTiming';
+import { getGoldenQuranSurahAudioUrl, loadGoldenQuranTimings } from './hadrTiming';
 
 export interface ReciterItem {
   id: string;
@@ -513,16 +513,10 @@ export async function startDetailedDownload(options: {
         const surahsToFetch: number[] = [];
         let cachedSurahs = 0;
 
-        // Ensure bundled timing JSON is cached
-        const timingJsonUrl = getGoldenQuranTimingJsonUrl(qariMeta.goldenQuranId);
+        // Warm bundled timing chunk
         try {
-          if (!(await audioCache.match(timingJsonUrl))) {
-            const tRes = await fetch(timingJsonUrl, { signal });
-            if (tRes.ok) await audioCache.put(timingJsonUrl, tRes);
-          }
-        } catch (e: any) {
-          if (e.name === 'AbortError') throw e;
-        }
+          await loadGoldenQuranTimings(qariMeta.goldenQuranId);
+        } catch {}
 
         for (let s = 1; s <= totalSurahs; s++) {
           const surahAudioUrl = getGoldenQuranSurahAudioUrl(qariMeta.goldenQuranId, s);
@@ -561,7 +555,11 @@ export async function startDetailedDownload(options: {
 
             try {
               if (!(await audioCache.match(surahAudioUrl))) {
-                const aRes = await fetch(surahAudioUrl, { mode: 'no-cors', signal });
+                const aRes = await fetch(surahAudioUrl, {
+                  mode: 'no-cors',
+                  referrerPolicy: 'no-referrer',
+                  signal,
+                });
                 if (aRes.ok || aRes.type === 'opaque') {
                   await audioCache.put(surahAudioUrl, aRes);
                 }

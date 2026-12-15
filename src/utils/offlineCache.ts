@@ -465,7 +465,11 @@ export async function downloadPagesAndAudio(
             const surahAudioUrl = getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, ayah.surah.number);
             try {
               if (!(await audioCache.match(surahAudioUrl))) {
-                const audioRes = await fetch(surahAudioUrl, { mode: 'no-cors', signal });
+                const audioRes = await fetch(surahAudioUrl, {
+                  mode: 'no-cors',
+                  referrerPolicy: 'no-referrer',
+                  signal,
+                });
                 if (audioRes.ok || audioRes.type === 'opaque') {
                   await audioCache.put(surahAudioUrl, audioRes);
                 }

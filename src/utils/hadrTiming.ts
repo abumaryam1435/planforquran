@@ -5,52 +5,55 @@ export interface AyahTimingSegment {
   endSec: number | null;
 }
 
-const memoryTimingsMap = new Map<number, Record<string, number[]>>();
-const inFlightTimingLoads = new Map<number, Promise<Record<string, number[]>>>();
+type TimingsBySurah = Record<string, number[]>;
+
+const memoryTimingsMap = new Map<number, TimingsBySurah>();
+const inFlightTimingLoads = new Map<number, Promise<TimingsBySurah>>();
 
 export function getGoldenQuranSurahAudioUrl(reciterId: number, surahNumber: number): string {
   return `https://cdn.goldenquran.org/recitations/${reciterId}-${surahNumber}.mp3`;
 }
 
-export function getGoldenQuranTimingJsonUrl(reciterId: number): string {
-  return `/timings/gq-${reciterId}.json`;
+async function importTimingChunk(reciterId: number): Promise<TimingsBySurah> {
+  switch (reciterId) {
+    case 286: {
+      const mod = await import('../data/timings/gq-286.json');
+      return (mod.default || mod) as TimingsBySurah;
+    }
+    case 288: {
+      const mod = await import('../data/timings/gq-288.json');
+      return (mod.default || mod) as TimingsBySurah;
+    }
+    case 290: {
+      const mod = await import('../data/timings/gq-290.json');
+      return (mod.default || mod) as TimingsBySurah;
+    }
+    default:
+      throw new Error(`Unsupported Golden Quran Hadr reciter id: ${reciterId}`);
+  }
 }
 
 /**
- * Lazily loads and caches the bundled 114-surah ayah timing JSON for an official Hadr reciter.
+ * Lazily loads and caches the code-split 114-surah ayah timing table for an official Hadr reciter.
  */
-export async function loadGoldenQuranTimings(
-  reciterId: number,
-  signal?: AbortSignal
-): Promise<Record<string, number[]>> {
+export async function loadGoldenQuranTimings(reciterId: number): Promise<TimingsBySurah> {
   const cached = memoryTimingsMap.get(reciterId);
   if (cached) return cached;
 
   const existing = inFlightTimingLoads.get(reciterId);
-  if (existing && !signal) return existing;
+  if (existing) return existing;
 
-  const url = getGoldenQuranTimingJsonUrl(reciterId);
-
-  const loadPromise = (async (): Promise<Record<string, number[]>> => {
-    const res = await fetch(url, { signal });
-    if (!res.ok) {
-      throw new Error(`Failed to load Hadr timings for reciter ${reciterId} (${res.status})`);
-    }
-    const data: Record<string, number[]> = await res.json();
+  const loadPromise = importTimingChunk(reciterId).then((data) => {
     memoryTimingsMap.set(reciterId, data);
     return data;
-  })();
+  });
 
-  if (!signal) {
-    inFlightTimingLoads.set(reciterId, loadPromise);
-  }
+  inFlightTimingLoads.set(reciterId, loadPromise);
 
   try {
     return await loadPromise;
   } finally {
-    if (!signal) {
-      inFlightTimingLoads.delete(reciterId);
-    }
+    inFlightTimingLoads.delete(reciterId);
   }
 }
 

@@ -106,6 +106,21 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     }
   }, [isPlaying]);
 
+  // One-time cleanup: purge any opaque 403 responses from cdn.goldenquran.org cached prior to no-referrer fix
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    if (localStorage.getItem('gq_audio_cache_cleaned_v1') === '1') return;
+    caches.open('quran-audio-v1').then(async (cache) => {
+      const keys = await cache.keys();
+      await Promise.all(
+        keys
+          .filter((req) => req.url.includes('cdn.goldenquran.org'))
+          .map((req) => cache.delete(req))
+      );
+      localStorage.setItem('gq_audio_cache_cleaned_v1', '1');
+    }).catch(() => {});
+  }, []);
+
   const resetSurahSegmentState = () => {
     currentSegmentRef.current = null;
     if (loadedSurahSourceRef.current?.blobUrl) {
@@ -120,6 +135,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
 
     const seg = currentSegmentRef.current;
     if (seg) {
+      if (audio.seeking) return;
       const effectiveEnd =
         seg.endSec !== null
           ? seg.endSec
@@ -203,7 +219,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     const interval = window.setInterval(() => {
       const audio = audioRef.current;
       const seg = currentSegmentRef.current;
-      if (!audio || !seg || seg.endSec === null || seg.endedFired || audio.paused) return;
+      if (!audio || !seg || seg.endSec === null || seg.endedFired || audio.paused || audio.seeking) return;
       if (audio.currentTime >= seg.endSec - 0.05) {
         seg.endedFired = true;
         handleAudioEndedRef.current();
@@ -855,27 +871,13 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       )}
       <audio 
         ref={audioRef}
+        preload="auto"
         onTimeUpdate={handleTimeUpdate}
         onEnded={handleAudioEnded}
         onCanPlay={() => {
           setIsLoadingAudio(false);
           if (audioRef.current) {
              audioRef.current.playbackRate = parseFloat(currentSpeed);
-          }
-        }}
-        onError={async () => {
-          const qari = normalizeSavedQari(localStorage.getItem('quran_qari'));
-          if (qari !== 'Minshawy_Murattal_128kbps' && audioRef.current && activeAyahs[playingAyahIndex]) {
-            resetSurahSegmentState();
-            audioRef.current.onerror = null; // Prevent infinite loop
-            const ayah = activeAyahs[playingAyahIndex];
-            const fallbackUrl = `https://everyayah.com/data/Minshawy_Murattal_128kbps/${String(ayah.surah.number).padStart(3, '0')}${String(ayah.numberInSurah).padStart(3, '0')}.mp3`;
-            audioRef.current.src = fallbackUrl;
-            audioRef.current.load();
-            audioRef.current.playbackRate = parseFloat(localStorage.getItem('quran_speed') || '1.0');
-            audioRef.current.play().then(() => setIsPlaying(true)).catch(() => handleAudioEndedRef.current());
-          } else {
-            handleAudioEndedRef.current();
           }
         }}
         className="hidden" 
