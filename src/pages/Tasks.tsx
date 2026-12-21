@@ -22,6 +22,7 @@ import { getHijriDate } from '../utils/dateHelpers';
 import { cleanTaskGroupLabel } from '../utils/taskLabelHelpers';
 import { getReciterShortName } from '../utils/offlineDownloadManager';
 import { ReciterPicker } from '../components/ui/ReciterPicker';
+import { getSafeLocalStorage } from '../utils/safariFixes';
 
 const getTaskColorType = (task: any, activePlan?: any): string => {
   if (task.type === 'dhikr') return 'dhikr';
@@ -465,7 +466,7 @@ export default function Tasks() {
   const [viewerContext, setViewerContext] = useState<{ pages: number[]; title: string; verseRanges?: { surah: string; start: number; end: number }[] } | null>(null);
   const [showOverallProgress, setShowOverallProgress] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('show_overall_progress') !== 'false';
+      return getSafeLocalStorage().getItem('show_overall_progress') !== 'false';
     }
     return true;
   });
@@ -1045,7 +1046,7 @@ export default function Tasks() {
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setShowOverallProgress(false);
-                                      localStorage.setItem('show_overall_progress', 'false');
+                                      getSafeLocalStorage().setItem('show_overall_progress', 'false');
                                     }}
                                     className="p-1 rounded hover:bg-amber-100 dark:hover:bg-amber-900/30 text-amber-600 dark:text-amber-400 transition-colors cursor-pointer flex items-center gap-1 text-[9px] font-bold"
                                     title="إخفاء تفاصيل لوحة التحكم"
@@ -1206,7 +1207,7 @@ export default function Tasks() {
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setShowOverallProgress(true);
-                                      localStorage.setItem('show_overall_progress', 'true');
+                                      getSafeLocalStorage().setItem('show_overall_progress', 'true');
                                     }}
                                     className="p-1 rounded hover:bg-amber-100 dark:hover:bg-amber-900/30 text-teal-600 dark:text-teal-400 flex items-center gap-1 text-[9px] font-bold cursor-pointer transition-colors"
                                     title="إظهار لوحة التحكم"
@@ -1385,7 +1386,7 @@ export default function Tasks() {
                                    onClick={(e) => {
                                      e.stopPropagation();
                                      setShowOverallProgress(false);
-                                     localStorage.setItem('show_overall_progress', 'false');
+                                     getSafeLocalStorage().setItem('show_overall_progress', 'false');
                                    }}
                                    className="p-1 rounded hover:bg-amber-100 dark:hover:bg-amber-900/30 text-amber-600 dark:text-amber-400 transition-colors cursor-pointer flex items-center gap-1 text-[9px] font-bold"
                                    title="إخفاء تفاصيل لوحة التحكم"
@@ -1556,7 +1557,7 @@ export default function Tasks() {
                                  onClick={(e) => {
                                    e.stopPropagation();
                                    setShowOverallProgress(true);
-                                   localStorage.setItem('show_overall_progress', 'true');
+                                   getSafeLocalStorage().setItem('show_overall_progress', 'true');
                                  }}
                                  className="p-1 rounded hover:bg-amber-100 dark:hover:bg-amber-900/30 text-teal-600 dark:text-teal-400 flex items-center gap-1 text-[9px] font-bold cursor-pointer transition-colors"
                                  title="إظهار لوحة التحكم"

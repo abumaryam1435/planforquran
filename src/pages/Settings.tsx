@@ -5,6 +5,7 @@ import { jsPDF } from "jspdf";
 import { createPdfCaptureContainer, capturePageElementToJpeg } from "../utils/html2canvasUtils";
 import { HADR_RECITERS, isHadrReciter, normalizeSavedQari } from "../utils/offlineDownloadManager";
 import { ReciterPicker } from "../components/ui/ReciterPicker";
+import { getSafeLocalStorage } from "../utils/safariFixes";
 import {
   Download,
   Trash2,
@@ -344,20 +345,20 @@ function getTaskColor(type: string): string {
 export default function Settings() {
   const { activePlan } = useUserData();
   const [selectedQari, setSelectedQari] = useState(() => {
-    return normalizeSavedQari(localStorage.getItem("quran_qari"));
+    return normalizeSavedQari(getSafeLocalStorage().getItem("quran_qari"));
   });
   const [playbackSpeed, setPlaybackSpeed] = useState(() => {
-    return localStorage.getItem("quran_speed") || "1.0";
+    return getSafeLocalStorage().getItem("quran_speed") || "1.0";
   });
 
   const handleQariChange = (qari: string) => {
     setSelectedQari(qari);
-    localStorage.setItem("quran_qari", qari);
+    getSafeLocalStorage().setItem("quran_qari", qari);
   };
 
   const handleSpeedChange = (speed: string) => {
     setPlaybackSpeed(speed);
-    localStorage.setItem("quran_speed", speed);
+    getSafeLocalStorage().setItem("quran_speed", speed);
   };
 
   const [isExportingClassic, setIsExportingClassic] = useState(false);
@@ -455,7 +456,7 @@ export default function Settings() {
   );
   const [offsets, setOffsets] = useState<Record<string, number>>(() => {
     try {
-      const stored = localStorage.getItem("hijriOffsets");
+      const stored = getSafeLocalStorage().getItem("hijriOffsets");
       return stored ? JSON.parse(stored) : {};
     } catch {
       return {};
@@ -471,7 +472,7 @@ export default function Settings() {
       updated[key] = value;
     }
     setOffsets(updated);
-    localStorage.setItem("hijriOffsets", JSON.stringify(updated));
+    getSafeLocalStorage().setItem("hijriOffsets", JSON.stringify(updated));
   };
 
   const { preferences, updatePreferences } = usePreferences();
@@ -509,12 +510,12 @@ export default function Settings() {
   useEffect(() => {
     const importPreviousAdhkar = async () => {
       const alreadyImported =
-        localStorage.getItem("global_adhkar_imported_from_plan") === "true";
+        getSafeLocalStorage().getItem("global_adhkar_imported_from_plan") === "true";
       if (alreadyImported) return;
 
       if (activePlan?.adhkarList && activePlan.adhkarList.length > 0) {
         handleUpdateAdhkarList(activePlan.adhkarList);
-        localStorage.setItem("global_adhkar_imported_from_plan", "true");
+        getSafeLocalStorage().setItem("global_adhkar_imported_from_plan", "true");
         handleToggleGlobalAdhkar(true);
         return;
       }
@@ -529,7 +530,7 @@ export default function Settings() {
           planWithAdhkar.adhkarList.length > 0
         ) {
           handleUpdateAdhkarList(planWithAdhkar.adhkarList);
-          localStorage.setItem("global_adhkar_imported_from_plan", "true");
+          getSafeLocalStorage().setItem("global_adhkar_imported_from_plan", "true");
           handleToggleGlobalAdhkar(true);
         }
       } catch (err) {

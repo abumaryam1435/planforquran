@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { getSafeCaches, getSafeLocalStorage } from '../../utils/safariFixes';
 import {
   X,
   FileText,
@@ -47,7 +48,7 @@ export const AyahShareModal: React.FC<AyahShareModalProps> = ({ isOpen, onClose,
 
   // Qari selection (audio/video clip merging requires CORS-enabled per-ayah MP3 reciters)
   const [selectedQari, setSelectedQari] = useState<string>(() => {
-    const saved = normalizeSavedQari(localStorage.getItem('quran_qari'));
+    const saved = normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari'));
     const meta = getReciterById(saved);
     return meta?.source === 'goldenquran_timing' ? 'Minshawy_Murattal_128kbps' : saved;
   });
@@ -170,9 +171,10 @@ export const AyahShareModal: React.FC<AyahShareModalProps> = ({ isOpen, onClose,
     for (let i = 0; i < urls.length; i++) {
       const url = urls[i];
       let res: Response | null = null;
-      if ('caches' in window) {
+      const safeCaches = getSafeCaches();
+      if (safeCaches) {
         try {
-          const cache = await caches.open('quran-audio-v1');
+          const cache = await safeCaches.open('quran-audio-v1');
           res = (await cache.match(url)) || null;
         } catch (e) {}
       }

@@ -2,6 +2,7 @@ import { QuranPlan } from '../types';
 import { savePlan, pauseActivePlans } from '../db/dbSync';
 import { format } from 'date-fns';
 import { JUZ_PAGES, parsePlanDate } from './planGenerator';
+import { getSafeLocalStorage } from './safariFixes';
 
 export interface ExportedQuranPlanPackage {
   format: 'quran_plan_package';
@@ -246,7 +247,7 @@ export async function importPlan(
     const newPlanId = await savePlan(finalPlan);
 
     // Save as active plan in localStorage
-    localStorage.setItem('selectedPlanId', newPlanId.toString());
+    getSafeLocalStorage().setItem('selectedPlanId', newPlanId.toString());
 
     return {
       success: true,

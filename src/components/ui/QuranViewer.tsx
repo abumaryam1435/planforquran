@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { getSafeCaches } from '../../utils/safariFixes';
 import {
   X,
   ChevronRight,
@@ -169,9 +170,10 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
     let blobUrl: string | null = null;
 
     const resolveImage = async () => {
-      if ('caches' in window) {
+      const safeCaches = getSafeCaches();
+      if (safeCaches) {
         try {
-          const cache = await caches.open('quran-images-v1');
+          const cache = await safeCaches.open('quran-images-v1');
           const pagePad = pageNumber.toString().padStart(3, '0');
           const candidates = [
             `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`,
@@ -202,11 +204,11 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
         const directUrl = getPageImageUrl(pageNumber, fallbackStep);
         setImgSrc(directUrl);
 
-        if (navigator.onLine && 'caches' in window && directUrl) {
+        if (navigator.onLine && safeCaches && directUrl) {
           fetch(directUrl)
             .then(async res => {
               if (res.ok) {
-                const cache = await caches.open('quran-images-v1');
+                const cache = await safeCaches.open('quran-images-v1');
                 await cache.put(directUrl, res.clone());
               }
             })
@@ -558,9 +560,10 @@ export function QuranViewer({
       const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${pageNum}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
       let wordsData: any = null;
 
-      if ('caches' in window) {
+      const safeCaches = getSafeCaches();
+      if (safeCaches) {
         try {
-          const cache = await caches.open('quran-words-v2');
+          const cache = await safeCaches.open('quran-words-v2');
           const cachedRes = await cache.match(wordsUrl);
           if (cachedRes) {
             wordsData = await cachedRes.json();
@@ -572,9 +575,9 @@ export function QuranViewer({
         const response = await fetch(wordsUrl);
         if (response.ok) {
           wordsData = await response.json();
-          if (wordsData && 'caches' in window) {
+          if (wordsData && safeCaches) {
             try {
-              const cache = await caches.open('quran-words-v2');
+              const cache = await safeCaches.open('quran-words-v2');
               await cache.put(wordsUrl, new Response(JSON.stringify(wordsData)));
             } catch {}
           }

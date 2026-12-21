@@ -11,6 +11,7 @@ import { auth } from '../firebase';
 import { switchDatabase } from '../db/database';
 import { FirebaseService } from '../services/FirebaseService';
 import { FirestoreRepository } from '../services/FirestoreRepository';
+import { getSafeLocalStorage } from '../utils/safariFixes';
 
 interface AuthContextType {
   user: User | null;
@@ -35,7 +36,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [isGuest, setIsGuest] = useState<boolean>(() => {
-    return localStorage.getItem('isGuestMode') === 'true';
+    return getSafeLocalStorage().getItem('isGuestMode') === 'true';
   });
   const [isOnline, setIsOnline] = useState(FirebaseService.isOnline());
 
@@ -50,20 +51,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Initialize auth persistence and listen to auth state changes in sequence
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;
+    let resolved = false;
+    const safetyTimer = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        setLoading(false);
+      }
+    }, 3000);
 
     const initAuth = async () => {
       try {
         setLoading(true);
         // 1. Enforce local persistence
-        await setPersistence(auth, browserLocalPersistence);
+        await Promise.race([
+          setPersistence(auth, browserLocalPersistence),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
       } catch (error) {
         console.error("Error during auth initialization:", error);
       } finally {
         // 2. Setup the auth state observer only after persistence is finalized
         unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+          resolved = true;
+          clearTimeout(safetyTimer);
           if (currentUser) {
             // Clear guest localStorage setting but keep the guest database
-            localStorage.removeItem('isGuestMode');
+            getSafeLocalStorage().removeItem('isGuestMode');
             setIsGuest(false);
 
             // Switch database to dynamic in-memory mode for security & Single Source of Truth
@@ -83,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Validate connection to server in parallel as a check
             FirebaseService.validateConnection();
           } else {
-            const isGuestMode = localStorage.getItem('isGuestMode') === 'true';
+            const isGuestMode = getSafeLocalStorage().getItem('isGuestMode') === 'true';
             if (isGuestMode) {
               switchDatabase(null);
               setIsGuest(true);
@@ -101,6 +114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
 
     return () => {
+      clearTimeout(safetyTimer);
       if (unsubscribe) {
         unsubscribe();
       }
@@ -108,7 +122,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const loginAsGuest = () => {
-    localStorage.setItem('isGuestMode', 'true');
+    getSafeLocalStorage().setItem('isGuestMode', 'true');
     setIsGuest(true);
     switchDatabase(null);
   };
@@ -116,7 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOutUser = async (): Promise<void> => {
     setLoading(true);
     try {
-      localStorage.removeItem('isGuestMode');
+      getSafeLocalStorage().removeItem('isGuestMode');
       setIsGuest(false);
       await signOut(auth);
     } catch (error) {

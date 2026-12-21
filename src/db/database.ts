@@ -5,8 +5,8 @@ import { QuranPlan, ProgressLog, Achievement } from '../types';
 
 function checkSafariIDBFunctional(): boolean {
   if (typeof window === 'undefined') return true;
-  if (!window.indexedDB || !window.IDBKeyRange) return false;
   try {
+    if (!window.indexedDB || !window.IDBKeyRange) return false;
     const req = window.indexedDB.open('__idb_safari_check__', 1);
     req.onerror = () => {};
     req.onsuccess = () => {

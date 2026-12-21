@@ -15,11 +15,47 @@ export default defineConfig(({mode}) => {
     plugins: [
       react(), 
       tailwindcss(),
+      {
+        name: 'dev-sw-cleanup',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            if (urlPath === '/sw.js' || urlPath === '/dev-sw.js') {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+              res.end(`
+self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      if (self.caches) {
+        const keys = await self.caches.keys();
+        await Promise.all(keys.filter((k) => k.startsWith('workbox-') || k.includes('precache') || k.includes('vite-pwa')).map((k) => self.caches.delete(k)));
+      }
+    } catch {}
+    try { await self.registration.unregister(); } catch {}
+    try {
+      const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of list) {
+        if ('navigate' in client && client.url) client.navigate(client.url).catch(() => {});
+      }
+    } catch {}
+  })());
+});
+              `.trim());
+              return;
+            }
+            next();
+          });
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'auto',
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
+          globIgnores: ['dev-sw.js'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/_/],
           cleanupOutdatedCaches: true,
@@ -101,8 +137,7 @@ export default defineConfig(({mode}) => {
           ]
         },
         devOptions: {
-          enabled: true,
-          type: 'module'
+          enabled: false,
         },
         manifest: {
           id: "/",
@@ -117,25 +152,25 @@ export default defineConfig(({mode}) => {
           theme_color: "#1A2E1A",
           icons: [
             {
-              src: "/app_icon_v6.png",
+              src: "/media-icon-192.png",
               sizes: "192x192",
               type: "image/png",
               purpose: "any"
             },
             {
-              src: "/app_icon_v6.png",
+              src: "/media-icon-512.png",
               sizes: "512x512",
               type: "image/png",
               purpose: "any"
             },
             {
-              src: "/app_icon.png",
+              src: "/media-icon-192.png",
               sizes: "192x192",
               type: "image/png",
               purpose: "maskable"
             },
             {
-              src: "/app_icon.png",
+              src: "/media-icon-512.png",
               sizes: "512x512",
               type: "image/png",
               purpose: "maskable"
@@ -156,6 +191,10 @@ export default defineConfig(({mode}) => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
+      allowedHosts: true,
+    },
+    preview: {
+      allowedHosts: true,
     },
   };
 });

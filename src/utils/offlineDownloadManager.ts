@@ -1,5 +1,6 @@
 import { SURAH_METADATAList } from './quranPageMapping';
 import { getGoldenQuranSurahAudioUrl, loadGoldenQuranTimings } from './hadrTiming';
+import { getSafeCaches, getSafeLocalStorage } from './safariFixes';
 
 export interface ReciterItem {
   id: string;
@@ -56,15 +57,15 @@ export const getReciterById = (qariId: string): ReciterItem | undefined =>
 export const normalizeSavedQari = (qariId: string | null | undefined): string => {
   if (!qariId) return 'Minshawy_Murattal_128kbps';
   if (qariId === 'Maher_Alwan_64kbps') {
-    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Maher_Alwan_Hadr');
+    if (typeof window !== 'undefined') getSafeLocalStorage().setItem('quran_qari', 'Maher_Alwan_Hadr');
     return 'Maher_Alwan_Hadr';
   }
   if (qariId === 'Ahmad_Deban_Hafs_mp3quran') {
-    if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Ahmad_Deban_Hadr');
+    if (typeof window !== 'undefined') getSafeLocalStorage().setItem('quran_qari', 'Ahmad_Deban_Hadr');
     return 'Ahmad_Deban_Hadr';
   }
   if (getReciterById(qariId)) return qariId;
-  if (typeof window !== 'undefined') localStorage.setItem('quran_qari', 'Minshawy_Murattal_128kbps');
+  if (typeof window !== 'undefined') getSafeLocalStorage().setItem('quran_qari', 'Minshawy_Murattal_128kbps');
   return 'Minshawy_Murattal_128kbps';
 };
 
@@ -173,7 +174,8 @@ export async function getOfflineStorageStats(): Promise<{
   isAudioComplete: boolean;
   isFullyOfflineReady: boolean;
 }> {
-  if (typeof window === 'undefined' || !('caches' in window)) {
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) {
     return {
       cachedPages: 0,
       cachedAudios: 0,
@@ -185,7 +187,7 @@ export async function getOfflineStorageStats(): Promise<{
   }
 
   try {
-    const imgCache = await caches.open(IMAGES_CACHE);
+    const imgCache = await safeCaches.open(IMAGES_CACHE);
     const imgKeys = await imgCache.keys();
     
     // Count unique downloaded pages
@@ -200,7 +202,7 @@ export async function getOfflineStorageStats(): Promise<{
       }
     }
 
-    const audioCache = await caches.open(AUDIO_CACHE);
+    const audioCache = await safeCaches.open(AUDIO_CACHE);
     const audioKeys = await audioCache.keys();
     
     const uniqueAyahs = new Set<string>();
@@ -254,13 +256,14 @@ export async function getOfflineStorageStats(): Promise<{
  * Clears all offline caches
  */
 export async function clearAllOfflineStorage(): Promise<void> {
-  if (typeof window === 'undefined' || !('caches' in window)) return;
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) return;
   try {
     cancelDetailedDownload();
-    await caches.delete(IMAGES_CACHE);
-    await caches.delete(PAGES_CACHE);
-    await caches.delete(WORDS_CACHE);
-    await caches.delete(AUDIO_CACHE);
+    await safeCaches.delete(IMAGES_CACHE);
+    await safeCaches.delete(PAGES_CACHE);
+    await safeCaches.delete(WORDS_CACHE);
+    await safeCaches.delete(AUDIO_CACHE);
     emitUpdate({
       pagesDownloaded: 0,
       audioDownloaded: 0,
@@ -324,7 +327,8 @@ export async function startDetailedDownload(options: {
   qari?: string;
   wifiOnly?: boolean;
 }): Promise<void> {
-  if (typeof window === 'undefined' || !('caches' in window)) {
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) {
     emitUpdate({
       error: 'المتصفح لا يدعم حفظ البيانات للاستخدام بدون إنترنت (Cache API)',
       statusMessage: 'المتصفح غير مدعوم'
@@ -332,9 +336,9 @@ export async function startDetailedDownload(options: {
     return;
   }
 
-  const qari = normalizeSavedQari(options.qari || localStorage.getItem('quran_qari'));
+  const qari = normalizeSavedQari(options.qari || getSafeLocalStorage().getItem('quran_qari'));
   const qariMeta = RECITERS_LIST.find(r => r.id === qari) || RECITERS_LIST[0];
-  const wifiOnly = options.wifiOnly ?? (localStorage.getItem('offline_download_wifi_only') === 'true');
+  const wifiOnly = options.wifiOnly ?? (getSafeLocalStorage().getItem('offline_download_wifi_only') === 'true');
 
   savedDownloadOptions = { mode: options.mode, qari, wifiOnly };
 
@@ -369,10 +373,10 @@ export async function startDetailedDownload(options: {
   let totalProcessedItems = 0;
 
   try {
-    const imgCache = await caches.open(IMAGES_CACHE);
-    const pageCache = await caches.open(PAGES_CACHE);
-    const wordsCache = await caches.open(WORDS_CACHE);
-    const audioCache = await caches.open(AUDIO_CACHE);
+    const imgCache = await safeCaches.open(IMAGES_CACHE);
+    const pageCache = await safeCaches.open(PAGES_CACHE);
+    const wordsCache = await safeCaches.open(WORDS_CACHE);
+    const audioCache = await safeCaches.open(AUDIO_CACHE);
 
     // ==========================================
     // Phase 1: Download Quran Pages (604 pages)

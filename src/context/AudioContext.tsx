@@ -10,6 +10,7 @@ import {
 } from '../utils/hadrTiming';
 import { Task } from '../types';
 import { WifiOff } from 'lucide-react';
+import { getSafeCaches, getSafeLocalStorage } from '../utils/safariFixes';
 
 interface AudioContextType {
   playingTaskId: string | null;
@@ -78,6 +79,17 @@ const HADR_RECITER_TIMING_LAG_SEC: Record<number, number> = {
 };
 const AUDIO_OUTPUT_LATENCY_SEC = 0.12;
 
+const MEDIA_ARTWORK_SIZES = [96, 128, 192, 256, 384, 512] as const;
+
+const getMediaSessionArtwork = (): MediaImage[] => {
+  const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  return MEDIA_ARTWORK_SIZES.map((size) => ({
+    src: origin ? `${origin}/media-icon-${size}.png` : `/media-icon-${size}.png`,
+    sizes: `${size}x${size}`,
+    type: 'image/png',
+  }));
+};
+
 export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => {
   const [playingTaskId, setPlayingTaskId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -86,9 +98,9 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   const [playingAyahIndex, setPlayingAyahIndex] = useState(0);
   const [activeAyahs, setActiveAyahs] = useState<AyahInfo[]>([]);
   const [currentQari, setCurrentQari] = useState(() =>
-    typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps'
+    typeof window !== 'undefined' ? normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari')) : 'Minshawy_Murattal_128kbps'
   );
-  const [currentSpeed, setCurrentSpeed] = useState(() => typeof window !== 'undefined' ? localStorage.getItem('quran_speed') || '1.0' : '1.0');
+  const [currentSpeed, setCurrentSpeed] = useState(() => typeof window !== 'undefined' ? getSafeLocalStorage().getItem('quran_speed') || '1.0' : '1.0');
   const [networkErrorNotification, setNetworkErrorNotification] = useState<string | null>(null);
   const [ayahRepeatCount, setAyahRepeatCountState] = useState(1);
   const [sequenceRepeatCount, setSequenceRepeatCountState] = useState(1);
@@ -104,6 +116,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   const playingTaskIdRef = useRef<string | null>(playingTaskId);
   const activeAyahsRef = useRef<AyahInfo[]>(activeAyahs);
   const playingAyahIndexRef = useRef<number>(playingAyahIndex);
+  const currentQariRef = useRef<string>(currentQari);
   const currentSpeedRef = useRef<number>(parseFloat(currentSpeed) || 1.0);
   const ayahRepeatCountRef = useRef<number>(ayahRepeatCount);
   const currentAyahRepeatRef = useRef<number>(currentAyahRepeat);
@@ -203,9 +216,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       try {
         let blob: Blob | null = null;
 
-        if ('caches' in window) {
+        const safeCaches = getSafeCaches();
+        if (safeCaches) {
           try {
-            const audioCache = await caches.open('quran-audio-v1');
+            const audioCache = await safeCaches.open('quran-audio-v1');
             const cachedRes = await audioCache.match(audioUrl);
             if (cachedRes && cachedRes.ok && cachedRes.type !== 'opaque') {
               const cachedBlob = await cachedRes.blob();
@@ -224,9 +238,9 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
             const fetchedBlob = await res.clone().blob();
             if (fetchedBlob && fetchedBlob.size >= 1024) {
               blob = fetchedBlob;
-              if ('caches' in window) {
+              if (safeCaches) {
                 try {
-                  const audioCache = await caches.open('quran-audio-v1');
+                  const audioCache = await safeCaches.open('quran-audio-v1');
                   await audioCache.put(audioUrl, res);
                 } catch {}
               }
@@ -305,6 +319,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   }, [currentSpeed]);
 
   useEffect(() => {
+    currentQariRef.current = currentQari;
+  }, [currentQari]);
+
+  useEffect(() => {
     const requestWakeLock = async () => {
       if (isPlaying && 'wakeLock' in navigator) {
         try {
@@ -345,16 +363,17 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
 
   // One-time cleanup: purge any opaque 403 responses from cdn.goldenquran.org cached prior to no-referrer fix
   useEffect(() => {
-    if (typeof window === 'undefined' || !('caches' in window)) return;
-    if (localStorage.getItem('gq_audio_cache_cleaned_v1') === '1') return;
-    caches.open('quran-audio-v1').then(async (cache) => {
+    const safeCaches = getSafeCaches();
+    if (!safeCaches) return;
+    if (getSafeLocalStorage().getItem('gq_audio_cache_cleaned_v1') === '1') return;
+    safeCaches.open('quran-audio-v1').then(async (cache) => {
       const keys = await cache.keys();
       await Promise.all(
         keys
           .filter((req) => req.url.includes('cdn.goldenquran.org'))
           .map((req) => cache.delete(req))
       );
-      localStorage.setItem('gq_audio_cache_cleaned_v1', '1');
+      getSafeLocalStorage().setItem('gq_audio_cache_cleaned_v1', '1');
     }).catch(() => {});
   }, []);
 
@@ -371,35 +390,54 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
   };
 
   const updateMediaSessionForAyah = (ayah: AyahInfo, qariId: string) => {
-    if ('mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.playbackState = 'playing';
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = 'playing';
+      if (typeof MediaMetadata === 'function') {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: `آية ${ayah.numberInSurah} - سورة ${ayah.surah.name}`,
           artist: getReciterName(qariId),
-          album: 'استماع آيات الورد اليومي',
-          artwork: [{ src: '/app_icon_v6.png', sizes: '512x512', type: 'image/png' }]
+          album: 'خطة حفظ القرآن',
+          artwork: getMediaSessionArtwork(),
         });
+      }
 
-        navigator.mediaSession.setActionHandler('play', () => {
-          if (audioRef.current) {
+      const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
+        try {
+          navigator.mediaSession.setActionHandler(action, handler);
+        } catch {}
+      };
+
+      safeSetHandler('play', () => {
+        if (audioRef.current) {
+          applyPlaybackRate(audioRef.current);
+          audioRef.current.play().then(() => {
             applyPlaybackRate(audioRef.current);
-            audioRef.current.play().then(() => {
-              applyPlaybackRate(audioRef.current);
-              setIsPlaying(true);
-            }).catch(console.error);
-          }
-        });
-        navigator.mediaSession.setActionHandler('pause', () => {
-          if (audioRef.current) {
-            audioRef.current.pause();
-            setIsPlaying(false);
-          }
-        });
-        navigator.mediaSession.setActionHandler('nexttrack', nextAyah);
-        navigator.mediaSession.setActionHandler('previoustrack', prevAyah);
-      } catch (err) {}
-    }
+            setIsPlaying(true);
+            const activeAyah = activeAyahsRef.current[playingAyahIndexRef.current];
+            if (activeAyah) {
+              updateMediaSessionForAyah(activeAyah, currentQariRef.current);
+            }
+          }).catch(console.error);
+        }
+      });
+      safeSetHandler('pause', () => {
+        if (audioRef.current) {
+          audioRef.current.pause();
+          setIsPlaying(false);
+        }
+      });
+      safeSetHandler('nexttrack', nextAyah);
+      safeSetHandler('previoustrack', prevAyah);
+    } catch {}
+  };
+
+  const clearMediaSession = () => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = 'none';
+      navigator.mediaSession.metadata = null;
+    } catch {}
   };
 
   /**
@@ -647,6 +685,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         setActiveAyahs([]);
         playingAyahIndexRef.current = 0;
         setPlayingAyahIndex(0);
+        clearMediaSession();
         updateAudioProgressThrottled(0, true);
       }
     }
@@ -707,6 +746,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         applyPlaybackRate(audio);
         setIsLoadingAudio(false);
         setIsPlaying(true);
+        updateMediaSessionForAyah(ayah, 'Minshawy_Murattal_128kbps');
       }
     }).catch(() => {
       if (thisRequestId === activeAyahRequestIdRef.current) handleAudioEndedRef.current();
@@ -762,12 +802,12 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     endedHandledRequestIdRef.current = -1;
     updateAudioProgressThrottled(0, true);
 
-    const activeQariId = normalizeSavedQari(localStorage.getItem('quran_qari'));
+    const activeQariId = normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari'));
     const reciterMeta = getReciterById(activeQariId);
     const audio = audioRef.current;
     if (!audio) return;
 
-    const speed = parseFloat(localStorage.getItem('quran_speed') || '1.0') || 1.0;
+    const speed = parseFloat(getSafeLocalStorage().getItem('quran_speed') || '1.0') || 1.0;
     currentSpeedRef.current = speed;
 
     // =========================================================================
@@ -868,9 +908,10 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       // Different surah (or initial load): check CacheStorage first, otherwise stream via HTTP Range
       let isAudioCached = false;
       let audioBlobUrl: string | null = null;
-      if ('caches' in window) {
+      const safeCaches = getSafeCaches();
+      if (safeCaches) {
         try {
-          const audioCache = await caches.open('quran-audio-v1');
+          const audioCache = await safeCaches.open('quran-audio-v1');
           const cachedRes = await audioCache.match(surahUrl);
           if (cachedRes) {
             isAudioCached = true;
@@ -1024,8 +1065,9 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         preloadedBlobMapRef.current.delete(audioUrl);
         try { URL.revokeObjectURL(badBlob); } catch {}
       }
-      if ('caches' in window) {
-        caches.open('quran-audio-v1').then(c => c.delete(audioUrl)).catch(() => {});
+      const safeCaches = getSafeCaches();
+      if (safeCaches) {
+        safeCaches.open('quran-audio-v1').then(c => c.delete(audioUrl)).catch(() => {});
       }
       triedDirectFallback = true;
       audio.src = audioUrl;
@@ -1061,7 +1103,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         playDirectNetworkFallback();
         return;
       }
-      const qariNow = normalizeSavedQari(localStorage.getItem('quran_qari'));
+      const qariNow = normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari'));
       if (qariNow !== 'Minshawy_Murattal_128kbps') {
         fallbackToMinshawyAyah(ayah, thisRequestId);
       } else {
@@ -1076,6 +1118,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
             applyPlaybackRate(audio);
             setIsLoadingAudio(false);
             setIsPlaying(true);
+            updateMediaSessionForAyah(ayah, activeQariId);
           }).catch(() => {
             if (thisRequestId === activeAyahRequestIdRef.current) {
               setIsLoadingAudio(false);
@@ -1231,12 +1274,14 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         audio.pause();
         setIsPlaying(false);
       } else {
-        const speed = parseFloat(localStorage.getItem('quran_speed') || '1.0') || 1.0;
+        const speed = parseFloat(getSafeLocalStorage().getItem('quran_speed') || '1.0') || 1.0;
         currentSpeedRef.current = speed;
         applyPlaybackRate(audio);
         audio.play().then(() => {
           applyPlaybackRate(audio);
           setIsPlaying(true);
+          const activeAyah = activeAyahsRef.current[playingAyahIndexRef.current];
+          if (activeAyah) updateMediaSessionForAyah(activeAyah, currentQariRef.current);
         }).catch(err => console.error(err));
       }
       return;
@@ -1361,6 +1406,8 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         audioRef.current.play().then(() => {
           applyPlaybackRate(audioRef.current);
           setIsPlaying(true);
+          const activeAyah = activeAyahsRef.current[playingAyahIndexRef.current];
+          if (activeAyah) updateMediaSessionForAyah(activeAyah, currentQariRef.current);
         }).catch(console.error);
       }
     } else {
@@ -1379,6 +1426,8 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         audioRef.current.play().then(() => {
           applyPlaybackRate(audioRef.current);
           setIsPlaying(true);
+          const activeAyah = activeAyahsRef.current[playingAyahIndexRef.current];
+          if (activeAyah) updateMediaSessionForAyah(activeAyah, currentQariRef.current);
         }).catch(console.error);
       }
     }
@@ -1398,12 +1447,13 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     setPlayingAyahIndex(0);
     setCurrentAyahRepeat(1);
     setCurrentSequenceRepeat(1);
+    clearMediaSession();
     updateAudioProgressThrottled(0, true);
   };
 
   const updatePlaybackSettings = (qari?: string, speedStr?: string) => {
     if (speedStr) {
-      localStorage.setItem('quran_speed', speedStr);
+      getSafeLocalStorage().setItem('quran_speed', speedStr);
       setCurrentSpeed(speedStr);
       const speed = parseFloat(speedStr) || 1.0;
       currentSpeedRef.current = speed;
@@ -1411,7 +1461,8 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
     }
     if (qari) {
       const normalized = normalizeSavedQari(qari);
-      localStorage.setItem('quran_qari', normalized);
+      getSafeLocalStorage().setItem('quran_qari', normalized);
+      currentQariRef.current = normalized;
       setCurrentQari(normalized);
 
       // Immediately pause & invalidate any in-flight/ended event from the previous reciter
@@ -1481,6 +1532,12 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
         onPlaying={() => {
           setIsLoadingAudio(false);
           applyPlaybackRate(audioRef.current);
+          if (audioRef.current?.src && !audioRef.current.src.startsWith('data:audio/wav')) {
+            const activeAyah = activeAyahsRef.current[playingAyahIndexRef.current];
+            if (activeAyah) {
+              updateMediaSessionForAyah(activeAyah, currentQariRef.current);
+            }
+          }
         }}
         className="hidden" 
         playsInline

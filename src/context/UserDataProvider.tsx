@@ -4,6 +4,7 @@ import { useRealtimeSync } from './RealtimeSyncProvider';
 import { db } from '../db/database';
 import { QuranPlan, ProgressLog, Achievement } from '../types';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { getSafeLocalStorage } from '../utils/safariFixes';
 
 interface UserDataContextType {
   activePlan: QuranPlan | undefined;
@@ -31,16 +32,16 @@ export const UserDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const { syncing } = useRealtimeSync();
 
   const [selectedPlanId, setSelectedPlanIdState] = useState<number | null>(() => {
-    const saved = localStorage.getItem('selectedPlanId');
+    const saved = getSafeLocalStorage().getItem('selectedPlanId');
     return saved ? parseInt(saved, 10) : null;
   });
 
   const setSelectedPlanId = (id: number | null) => {
     setSelectedPlanIdState(id);
     if (id !== null) {
-      localStorage.setItem('selectedPlanId', id.toString());
+      getSafeLocalStorage().setItem('selectedPlanId', id.toString());
     } else {
-      localStorage.removeItem('selectedPlanId');
+      getSafeLocalStorage().removeItem('selectedPlanId');
     }
   };
 

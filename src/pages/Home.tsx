@@ -15,6 +15,7 @@ import { ImportPlanModal } from '../components/plan/ImportPlanModal';
 import { ExportPlanModal } from '../components/plan/ExportPlanModal';
 import { QuranPlan } from '../types';
 import { getPlanSummaryText, getPlanTypeArabic } from '../utils/planSharing';
+import { getSafeSessionStorage } from '../utils/safariFixes';
 
 export default function Home() {
   const { user } = useAuth();
@@ -30,13 +31,13 @@ export default function Home() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [planToExport, setPlanToExport] = useState<QuranPlan | null>(null);
 
-  const isInitialRedirectPending = activePlan && typeof window !== 'undefined' && !sessionStorage.getItem('hasRedirectedOnOpen');
+  const isInitialRedirectPending = activePlan && typeof window !== 'undefined' && !getSafeSessionStorage().getItem('hasRedirectedOnOpen');
 
   useEffect(() => {
     if (activePlan) {
-      const hasRedirected = sessionStorage.getItem('hasRedirectedOnOpen');
+      const hasRedirected = getSafeSessionStorage().getItem('hasRedirectedOnOpen');
       if (!hasRedirected) {
-        sessionStorage.setItem('hasRedirectedOnOpen', 'true');
+        getSafeSessionStorage().setItem('hasRedirectedOnOpen', 'true');
         navigate('/tasks', { replace: true });
       }
     }

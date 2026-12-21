@@ -39,6 +39,11 @@ class MemoryStorage implements Storage {
   setItem(key: string, val: string) { this.store.set(String(key), String(val)); }
 }
 
+const fallbackLocalStorage = new MemoryStorage();
+const fallbackSessionStorage = new MemoryStorage();
+let activeLocalStorage: Storage = fallbackLocalStorage;
+let activeSessionStorage: Storage = fallbackSessionStorage;
+
 function patchWebStorage() {
   if (typeof window === 'undefined') return;
 
@@ -55,26 +60,114 @@ function patchWebStorage() {
     }
   };
 
-  if (!testStorage('localStorage')) {
+  if (testStorage('localStorage')) {
+    activeLocalStorage = window.localStorage;
+  } else {
     console.warn('Safari localStorage restricted (Private Browsing or Quota exceeded). Falling back to MemoryStorage.');
+    activeLocalStorage = fallbackLocalStorage;
     try {
-      Object.defineProperty(window, 'localStorage', { value: new MemoryStorage(), writable: true });
-    } catch (e) {
-      console.error('Failed to monkey-patch localStorage', e);
+      Object.defineProperty(window, 'localStorage', { value: fallbackLocalStorage, configurable: true, writable: true });
+    } catch {
+      try {
+        if (typeof Window !== 'undefined') {
+          Object.defineProperty(Window.prototype, 'localStorage', { value: fallbackLocalStorage, configurable: true, writable: true });
+        }
+      } catch {}
     }
   }
 
-  if (!testStorage('sessionStorage')) {
+  if (testStorage('sessionStorage')) {
+    activeSessionStorage = window.sessionStorage;
+  } else {
     console.warn('Safari sessionStorage restricted. Falling back to MemoryStorage.');
+    activeSessionStorage = fallbackSessionStorage;
     try {
-      Object.defineProperty(window, 'sessionStorage', { value: new MemoryStorage(), writable: true });
-    } catch (e) {
-      console.error('Failed to monkey-patch sessionStorage', e);
+      Object.defineProperty(window, 'sessionStorage', { value: fallbackSessionStorage, configurable: true, writable: true });
+    } catch {
+      try {
+        if (typeof Window !== 'undefined') {
+          Object.defineProperty(Window.prototype, 'sessionStorage', { value: fallbackSessionStorage, configurable: true, writable: true });
+        }
+      } catch {}
     }
+  }
+
+  try {
+    const c = window.caches;
+    if (c && typeof c.open !== 'function') {
+      throw new Error('Invalid CacheStorage');
+    }
+  } catch {
+    try {
+      Object.defineProperty(window, 'caches', { value: undefined, configurable: true, writable: true });
+    } catch {}
+  }
+}
+
+function wrapStorageSafely(primary: Storage, fallback: MemoryStorage): Storage {
+  return {
+    get length() {
+      try { return primary.length; } catch { return fallback.length; }
+    },
+    clear() {
+      try { primary.clear(); } catch {}
+      fallback.clear();
+    },
+    getItem(key: string) {
+      try {
+        const val = primary.getItem(key);
+        return val !== null ? val : fallback.getItem(key);
+      } catch {
+        return fallback.getItem(key);
+      }
+    },
+    key(index: number) {
+      try { return primary.key(index); } catch { return fallback.key(index); }
+    },
+    removeItem(key: string) {
+      try { primary.removeItem(key); } catch {}
+      fallback.removeItem(key);
+    },
+    setItem(key: string, val: string) {
+      try {
+        primary.setItem(key, val);
+      } catch {
+        fallback.setItem(key, val);
+      }
+    },
+  };
+}
+
+let safeLocalStorageWrapper: Storage = fallbackLocalStorage;
+let safeSessionStorageWrapper: Storage = fallbackSessionStorage;
+
+export function getSafeLocalStorage(): Storage {
+  if (typeof window === 'undefined') return fallbackLocalStorage;
+  return safeLocalStorageWrapper;
+}
+
+export function getSafeSessionStorage(): Storage {
+  if (typeof window === 'undefined') return fallbackSessionStorage;
+  return safeSessionStorageWrapper;
+}
+
+export function getSafeCaches(): CacheStorage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const c = window.caches;
+    return c && typeof c.open === 'function' ? c : null;
+  } catch {
+    return null;
   }
 }
 
 patchWebStorage();
+safeLocalStorageWrapper = activeLocalStorage === fallbackLocalStorage
+  ? fallbackLocalStorage
+  : wrapStorageSafely(activeLocalStorage, fallbackLocalStorage);
+safeSessionStorageWrapper = activeSessionStorage === fallbackSessionStorage
+  ? fallbackSessionStorage
+  : wrapStorageSafely(activeSessionStorage, fallbackSessionStorage);
 
 // 3. Viewport dvh Helper for Safari Bottom Address Bar
 function updateSafariViewportHeight() {
@@ -146,12 +239,13 @@ function showEmergencyRecoveryUI(errorMessage: string, stack?: string) {
         const regs = await navigator.serviceWorker.getRegistrations();
         for (const r of regs) await r.unregister();
       }
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        for (const k of keys) await caches.delete(k);
+      const safeCaches = getSafeCaches();
+      if (safeCaches) {
+        const keys = await safeCaches.keys();
+        for (const k of keys) await safeCaches.delete(k);
       }
-      localStorage.clear();
-      sessionStorage.clear();
+      getSafeLocalStorage().clear();
+      getSafeSessionStorage().clear();
     } catch (err) {
       console.error('Error during recovery purge:', err);
     } finally {
@@ -161,6 +255,24 @@ function showEmergencyRecoveryUI(errorMessage: string, stack?: string) {
 }
 
 if (typeof window !== 'undefined') {
+  const isNonFatalRejection = (reason: unknown, reasonStr: string) => {
+    const name = (reason as any)?.name || '';
+    const lower = reasonStr.toLowerCase();
+    return (
+      name === 'AbortError' ||
+      name === 'NotAllowedError' ||
+      name === 'NotSupportedError' ||
+      name === 'SecurityError' ||
+      lower.includes('serviceworker') ||
+      lower.includes('service worker') ||
+      lower.includes('importscripts') ||
+      lower.includes('dev-sw') ||
+      lower.includes('wakelock') ||
+      lower.includes('orientation') ||
+      lower.includes('play()')
+    );
+  };
+
   window.addEventListener('error', (event) => {
     console.error('Safari Global Error:', {
       message: event.message,
@@ -169,14 +281,22 @@ if (typeof window !== 'undefined') {
       colno: event.colno,
       error: event.error
     });
-    showEmergencyRecoveryUI(`${event.message} (${event.filename?.split('/').pop()}:${event.lineno})`, event.error?.stack);
+    const msg = `${event.message || ''} (${event.filename?.split('/').pop()}:${event.lineno})`;
+    setTimeout(() => {
+      showEmergencyRecoveryUI(msg, event.error?.stack);
+    }, 1200);
   });
 
   window.addEventListener('unhandledrejection', (event) => {
     console.error('Safari Unhandled Rejection:', event.reason);
     const reasonStr = event.reason instanceof Error ? event.reason.message : String(event.reason);
+    if (isNonFatalRejection(event.reason, reasonStr)) {
+      return;
+    }
     const stack = event.reason instanceof Error ? event.reason.stack : undefined;
-    showEmergencyRecoveryUI(`Promise Rejection: ${reasonStr}`, stack);
+    setTimeout(() => {
+      showEmergencyRecoveryUI(`Promise Rejection: ${reasonStr}`, stack);
+    }, 1200);
   });
 
   // Emergency global helper for debugging

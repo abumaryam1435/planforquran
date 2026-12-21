@@ -1,6 +1,7 @@
 import { AyahInfo } from './ayahFetcher';
 import { getReciterById, normalizeSavedQari } from './offlineDownloadManager';
 import { getGoldenQuranSurahAudioUrl } from './hadrTiming';
+import { getSafeCaches, getSafeLocalStorage } from './safariFixes';
 
 const PAGES_CACHE = 'quran-pages-v1';
 const IMAGES_CACHE = 'quran-images-v1';
@@ -130,11 +131,12 @@ export function cancelActiveDownload() {
 }
 
 export async function getCachedPagesCount(): Promise<number> {
-  if (!('caches' in window)) return 0;
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) return 0;
   try {
-    const cache = await caches.open(PAGES_CACHE);
+    const cache = await safeCaches.open(PAGES_CACHE);
     const keys = await cache.keys();
-    const imgCache = await caches.open(IMAGES_CACHE);
+    const imgCache = await safeCaches.open(IMAGES_CACHE);
     const imgKeys = await imgCache.keys();
     return Math.max(keys.length, imgKeys.length);
   } catch {
@@ -143,9 +145,10 @@ export async function getCachedPagesCount(): Promise<number> {
 }
 
 export async function getCachedAudiosCount(): Promise<number> {
-  if (!('caches' in window)) return 0;
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) return 0;
   try {
-    const cache = await caches.open(AUDIO_CACHE);
+    const cache = await safeCaches.open(AUDIO_CACHE);
     const keys = await cache.keys();
     return keys.length;
   } catch {
@@ -154,12 +157,13 @@ export async function getCachedAudiosCount(): Promise<number> {
 }
 
 export async function clearAllOfflineData(): Promise<void> {
-  if (!('caches' in window)) return;
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) return;
   try {
-    await caches.delete(PAGES_CACHE);
-    await caches.delete(IMAGES_CACHE);
-    await caches.delete(AUDIO_CACHE);
-    await caches.delete(WORDS_CACHE);
+    await safeCaches.delete(PAGES_CACHE);
+    await safeCaches.delete(IMAGES_CACHE);
+    await safeCaches.delete(AUDIO_CACHE);
+    await safeCaches.delete(WORDS_CACHE);
   } catch (e) {
     console.error('Failed to clear offline caches', e);
   }
@@ -167,11 +171,12 @@ export async function clearAllOfflineData(): Promise<void> {
 
 export async function getUncachedPages(checkAudio: boolean): Promise<number[]> {
   const uncached: number[] = [];
-  if (!('caches' in window)) return uncached;
-  const pageCache = await caches.open(PAGES_CACHE);
-  const imageCache = await caches.open(IMAGES_CACHE);
-  const wordsCache = await caches.open(WORDS_CACHE);
-  const audioCache = checkAudio ? await caches.open(AUDIO_CACHE) : null;
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) return uncached;
+  const pageCache = await safeCaches.open(PAGES_CACHE);
+  const imageCache = await safeCaches.open(IMAGES_CACHE);
+  const wordsCache = await safeCaches.open(WORDS_CACHE);
+  const audioCache = checkAudio ? await safeCaches.open(AUDIO_CACHE) : null;
   
   for (let i = 1; i <= 604; i++) {
     let isFullyCached = true;
@@ -189,7 +194,7 @@ export async function getUncachedPages(checkAudio: boolean): Promise<number[]> {
         const pageData = await clonedRes.json();
         if (pageData && pageData.data && pageData.data.ayahs) {
           const ayahs: AyahInfo[] = pageData.data.ayahs;
-          const qari = normalizeSavedQari(localStorage.getItem('quran_qari'));
+          const qari = normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari'));
           const reciterMeta = getReciterById(qari);
           if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
             const surahNums = Array.from(new Set(ayahs.map((a) => a.surah.number)));
@@ -262,7 +267,7 @@ export async function getPageImageSrc(page: number, fallbackStep: number = 0): P
  * Caching is handled automatically by the Service Worker.
  */
 export async function getAudioSrc(surah: number, ayah: number): Promise<string> {
-  const qari = typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
+  const qari = typeof window !== 'undefined' ? normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
   const reciterMeta = getReciterById(qari);
   if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
     return getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, surah);
@@ -286,7 +291,8 @@ export async function downloadPagesAndAudio(
     if (onProgress) onProgress(progress);
   };
 
-  if (!('caches' in window)) {
+  const safeCaches = getSafeCaches();
+  if (!safeCaches) {
     reportProgress({
       currentPage: 0,
       totalPages: pages.length,
@@ -318,9 +324,9 @@ export async function downloadPagesAndAudio(
   const signal = activeDownloadController.signal;
   isPausedState = false;
 
-  const pageCache = await caches.open(PAGES_CACHE);
-  const imageCache = await caches.open(IMAGES_CACHE);
-  const audioCache = await caches.open(AUDIO_CACHE);
+  const pageCache = await safeCaches.open(PAGES_CACHE);
+  const imageCache = await safeCaches.open(IMAGES_CACHE);
+  const audioCache = await safeCaches.open(AUDIO_CACHE);
 
   let pagesProcessed = startIndex;
 
@@ -409,7 +415,7 @@ export async function downloadPagesAndAudio(
 
       // 2.5 Download Words JSON Metadata
       const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${page}?words=true&word_fields=text_uthmani,line_number&per_page=50`;
-      const wordsCache = await caches.open(WORDS_CACHE);
+      const wordsCache = await safeCaches.open(WORDS_CACHE);
       const cachedWords = await wordsCache.match(wordsUrl);
       if (!cachedWords) {
         try {
@@ -458,7 +464,7 @@ export async function downloadPagesAndAudio(
             estimatedSecondsRemaining: currentEstSec,
           });
 
-          const qari = typeof window !== 'undefined' ? normalizeSavedQari(localStorage.getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
+          const qari = typeof window !== 'undefined' ? normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari')) : 'Minshawy_Murattal_128kbps';
           const reciterMeta = getReciterById(qari);
 
           if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {

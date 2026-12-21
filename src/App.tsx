@@ -18,6 +18,7 @@ import { PreferencesProvider } from './context/PreferencesContext';
 import { unlockOrientation } from './utils/orientation';
 import { AudioProvider } from './context/AudioContext';
 import { useAutoDownload } from './hooks/useAutoDownload';
+import { getSafeCaches } from './utils/safariFixes';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isGuest, loading } = useAuth();
@@ -74,72 +75,151 @@ const AppContent: React.FC = () => {
   );
 };
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; errorMessage: string }
+> {
+  declare props: { children: React.ReactNode };
+  state: { hasError: boolean; errorMessage: string };
+
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, errorMessage: error?.message || 'خطأ غير متوقع' };
+  }
+
+  componentDidCatch(error: Error, info: unknown) {
+    console.error('AppErrorBoundary caught error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-[#FDFBF7] dark:bg-zinc-950 text-[#1A2E1A] dark:text-zinc-100 p-6 text-center" dir="rtl">
+          <div className="max-w-sm w-full bg-white dark:bg-zinc-900 border border-[#D4AF37]/30 rounded-2xl p-6 shadow-lg space-y-4">
+            <h2 className="text-lg font-bold">تعذر عرض الصفحة مؤقتاً</h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              حدث خطأ غير متوقع أثناء تحميل الواجهة. اضغط لإعادة تحميل التطبيق.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-zinc-950 font-bold text-sm cursor-pointer"
+            >
+              إعادة تحميل التطبيق
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   React.useEffect(() => {
     // Attempt to unlock orientation on load
     unlockOrientation();
 
-    // 1. Listen for new service worker taking control, and reload to apply updates immediately.
-    let refreshing = false;
-    const handleControllerChange = () => {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
-    };
+    try {
+      if (!('serviceWorker' in navigator) || !navigator.serviceWorker) return;
 
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
-    }
-
-    // 2. On focus or visibility change, check for Service Worker updates.
-    const checkForUpdates = () => {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then((registrations) => {
-          for (const registration of registrations) {
-            registration.update().catch((err) => {
-              console.warn('Service worker update check failed:', err);
-            });
+      // In development/preview, ensure no stale SW intercepts module requests or caches old HTML
+      const isDev = Boolean((import.meta as any).env?.DEV);
+      if (isDev) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((registrations) => Promise.all(registrations.map((r) => r.unregister())))
+          .catch(() => {});
+        try {
+          const safeCaches = getSafeCaches();
+          if (safeCaches) {
+            safeCaches
+              .keys()
+              .then((keys) =>
+                Promise.all(
+                  keys
+                    .filter((k) => k.startsWith('workbox-') || k.includes('precache'))
+                    .map((k) => safeCaches.delete(k))
+                )
+              )
+              .catch(() => {});
           }
-        }).catch((err) => {
-          console.warn('Service worker getRegistrations failed in Safari:', err);
-        });
+        } catch {}
+        return;
       }
-    };
 
-    window.addEventListener('visibilitychange', checkForUpdates);
-    window.addEventListener('focus', checkForUpdates);
+      // Production: reload only when an updated service worker replaces an existing controller
+      const hadController = !!navigator.serviceWorker.controller;
+      let refreshing = false;
+      const handleControllerChange = () => {
+        if (!hadController || refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      };
 
-    // Initial check on load
-    checkForUpdates();
+      navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
-    // Setup periodic check every 15 minutes
-    const interval = setInterval(checkForUpdates, 15 * 60 * 1000);
+      // On focus or visibility change, check for Service Worker updates.
+      const checkForUpdates = () => {
+        try {
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((registrations) => {
+              for (const registration of registrations) {
+                registration.update().catch((err) => {
+                  console.warn('Service worker update check failed:', err);
+                });
+              }
+            })
+            .catch((err) => {
+              console.warn('Service worker getRegistrations failed in Safari:', err);
+            });
+        } catch {}
+      };
 
-    return () => {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
-      }
-      window.removeEventListener('visibilitychange', checkForUpdates);
-      window.removeEventListener('focus', checkForUpdates);
-      clearInterval(interval);
-    };
+      window.addEventListener('visibilitychange', checkForUpdates);
+      window.addEventListener('focus', checkForUpdates);
+
+      // Initial check on load
+      checkForUpdates();
+
+      // Setup periodic check every 15 minutes
+      const interval = setInterval(checkForUpdates, 15 * 60 * 1000);
+
+      return () => {
+        try {
+          navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+        } catch {}
+        window.removeEventListener('visibilitychange', checkForUpdates);
+        window.removeEventListener('focus', checkForUpdates);
+        clearInterval(interval);
+      };
+    } catch {
+      return undefined;
+    }
   }, []);
 
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <RealtimeSyncProvider>
-          <UserDataProvider>
-            <PreferencesProvider>
-              <AudioProvider>
-                <BrowserRouter>
-                  <AppContent />
-                </BrowserRouter>
-              </AudioProvider>
-            </PreferencesProvider>
-          </UserDataProvider>
-        </RealtimeSyncProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <AppErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <RealtimeSyncProvider>
+            <UserDataProvider>
+              <PreferencesProvider>
+                <AudioProvider>
+                  <BrowserRouter>
+                    <AppContent />
+                  </BrowserRouter>
+                </AudioProvider>
+              </PreferencesProvider>
+            </UserDataProvider>
+          </RealtimeSyncProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </AppErrorBoundary>
   );
 }

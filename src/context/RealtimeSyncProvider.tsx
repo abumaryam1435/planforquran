@@ -57,6 +57,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
           
           snapshot.docs.forEach(doc => {
             const id = Number(doc.id);
+            if (!Number.isFinite(id)) return;
             remoteIds.add(id);
             plansToPut.push({ ...(doc.data() as QuranPlan), id });
           });
@@ -74,6 +75,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
           snapshot.docChanges().forEach((change) => {
             const id = Number(change.doc.id);
+            if (!Number.isFinite(id)) return;
             if (change.type === 'added' || change.type === 'modified') {
               plansToPut.push({ ...(change.doc.data() as QuranPlan), id });
             } else if (change.type === 'removed') {
@@ -111,6 +113,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
           
           snapshot.docs.forEach(doc => {
             const id = Number(doc.id);
+            if (!Number.isFinite(id)) return;
             remoteIds.add(id);
             progressToPut.push({ ...(doc.data() as ProgressLog), id });
           });
@@ -126,6 +129,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
           snapshot.docChanges().forEach((change) => {
             const id = Number(change.doc.id);
+            if (!Number.isFinite(id)) return;
             if (change.type === 'added' || change.type === 'modified') {
               progressToPut.push({ ...(change.doc.data() as ProgressLog), id });
             } else if (change.type === 'removed') {
@@ -163,6 +167,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
           
           snapshot.docs.forEach(doc => {
             const id = Number(doc.id);
+            if (!Number.isFinite(id)) return;
             remoteIds.add(id);
             achToPut.push({ ...(doc.data() as Achievement), id });
           });
@@ -178,6 +183,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
           snapshot.docChanges().forEach((change) => {
             const id = Number(change.doc.id);
+            if (!Number.isFinite(id)) return;
             if (change.type === 'added' || change.type === 'modified') {
               achToPut.push({ ...(change.doc.data() as Achievement), id });
             } else if (change.type === 'removed') {

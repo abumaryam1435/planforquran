@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ReciterPicker } from './ReciterPicker';
+import { getSafeLocalStorage } from '../../utils/safariFixes';
 import {
   RECITERS_LIST,
   HADR_RECITERS,
@@ -47,10 +48,10 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
 }) => {
   const [downloadProgress, setDownloadProgress] = useState<DetailedDownloadProgress>(getDownloadState());
   const [selectedQari, setSelectedQari] = useState<string>(() => {
-    return normalizeSavedQari(localStorage.getItem('quran_qari'));
+    return normalizeSavedQari(getSafeLocalStorage().getItem('quran_qari'));
   });
   const [wifiOnly, setWifiOnly] = useState<boolean>(() => {
-    return localStorage.getItem('offline_download_wifi_only') === 'true';
+    return getSafeLocalStorage().getItem('offline_download_wifi_only') === 'true';
   });
   const [storageStats, setStorageStats] = useState<{
     cachedPages: number;
@@ -91,13 +92,13 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
 
   const handleQariChange = (qariId: string) => {
     setSelectedQari(qariId);
-    localStorage.setItem('quran_qari', qariId);
+    getSafeLocalStorage().setItem('quran_qari', qariId);
     if (onReciterChange) onReciterChange(qariId);
   };
 
   const handleWifiToggle = (checked: boolean) => {
     setWifiOnly(checked);
-    localStorage.setItem('offline_download_wifi_only', checked ? 'true' : 'false');
+    getSafeLocalStorage().setItem('offline_download_wifi_only', checked ? 'true' : 'false');
   };
 
   const handleStart = (mode: 'pages' | 'audio' | 'both') => {

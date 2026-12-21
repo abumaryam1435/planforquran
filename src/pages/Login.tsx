@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BookOpen, LogIn, User, Info, ArrowRight, Check, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthProvider';
+import { getSafeSessionStorage } from '../utils/safariFixes';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -21,7 +22,7 @@ export default function Login() {
     setLoading(true);
     try {
       loginAsGuest();
-      sessionStorage.removeItem('hasRedirectedOnOpen');
+      getSafeSessionStorage().removeItem('hasRedirectedOnOpen');
       navigate('/');
     } catch (err: any) {
       setError(err.message || "حدث خطأ أثناء الدخول كضيف");

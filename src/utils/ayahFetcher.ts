@@ -7,6 +7,7 @@ import {
   SURAH_METADATAList
 } from './quranPageMapping';
 import { getAyahsByPagesOffline, getAyahsForPageOffline } from './offlineQuranData';
+import { getSafeCaches } from './safariFixes';
 
 export interface AyahInfo {
   numberInSurah: number;
@@ -82,9 +83,10 @@ export async function fetchActiveAyahsForTask(
         const pageUrl = `https://api.alquran.cloud/v1/page/${page}/quran-uthmani`;
         let data: any = null;
 
-        if ('caches' in window) {
+        const safeCaches = getSafeCaches();
+        if (safeCaches) {
           try {
-            const pageCache = await caches.open('quran-pages-v1');
+            const pageCache = await safeCaches.open('quran-pages-v1');
             const cachedRes = await pageCache.match(pageUrl);
             if (cachedRes) {
               data = await cachedRes.json();
@@ -99,8 +101,8 @@ export async function fetchActiveAyahsForTask(
             const response = await fetch(pageUrl);
             if (response.ok) {
               data = await response.json();
-              if (data && data.code === 200 && 'caches' in window) {
-                const pageCache = await caches.open('quran-pages-v1');
+              if (data && data.code === 200 && safeCaches) {
+                const pageCache = await safeCaches.open('quran-pages-v1');
                 await pageCache.put(pageUrl, new Response(JSON.stringify(data)));
               }
             }

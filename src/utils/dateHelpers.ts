@@ -3,6 +3,8 @@
  * supporting per-month/year offsets.
  */
 
+import { getSafeLocalStorage } from './safariFixes';
+
 export const HIJRI_MONTHS_AR = [
   "محرم",
   "صفر",
@@ -66,7 +68,7 @@ export function getBaseHijriYearMonth(date: Date): { year: number; month: number
  */
 export function getHijriOffsetForYearMonth(year: number, month: number): number {
   try {
-    const stored = localStorage.getItem('hijriOffsets');
+    const stored = getSafeLocalStorage().getItem('hijriOffsets');
     if (stored) {
       const offsets = JSON.parse(stored);
       if (offsets && typeof offsets[`${year}-${month}`] === 'number') {

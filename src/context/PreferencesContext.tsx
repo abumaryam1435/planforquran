@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthProvider';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db as firestoreDb } from '../firebase';
+import { getSafeLocalStorage } from '../utils/safariFixes';
 
 export interface AdhkarItem {
   dhikr: string;
@@ -61,17 +62,21 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const autoDlAudioKey = getStorageKey("auto_dl_audio");
     const initialDlKey = getStorageKey("initial_dl_completed");
     
-    const storedEnabled = localStorage.getItem(enabledKey);
-    const storedList = localStorage.getItem(listKey);
-    const storedAutoDl = localStorage.getItem(autoDlKey);
-    const storedAutoDlEn = localStorage.getItem(autoDlEnKey);
-    const storedAutoDlWifi = localStorage.getItem(autoDlWifiKey);
-    const storedAutoDlAudio = localStorage.getItem(autoDlAudioKey);
-    const storedInitialDl = localStorage.getItem(initialDlKey);
+    const ls = getSafeLocalStorage();
+    const storedEnabled = ls.getItem(enabledKey);
+    const storedList = ls.getItem(listKey);
+    const storedAutoDl = ls.getItem(autoDlKey);
+    const storedAutoDlEn = ls.getItem(autoDlEnKey);
+    const storedAutoDlWifi = ls.getItem(autoDlWifiKey);
+    const storedAutoDlAudio = ls.getItem(autoDlAudioKey);
+    const storedInitialDl = ls.getItem(initialDlKey);
     
     let parsedList = getDefaultList();
     if (storedList) {
-      try { parsedList = JSON.parse(storedList); } catch (e) {}
+      try {
+        const candidate = JSON.parse(storedList);
+        if (Array.isArray(candidate)) parsedList = candidate;
+      } catch (e) {}
     }
     
     setPreferences({
@@ -95,13 +100,14 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const autoDlAudioKey = getStorageKey("auto_dl_audio");
     const initialDlKey = getStorageKey("initial_dl_completed");
     
-    localStorage.setItem(enabledKey, String(preferences.globalAdhkarEnabled));
-    localStorage.setItem(listKey, JSON.stringify(preferences.globalAdhkarList));
-    localStorage.setItem(autoDlKey, String(preferences.autoDownloadWifi ?? false));
-    localStorage.setItem(autoDlEnKey, String(preferences.autoDownloadEnabled ?? true));
-    localStorage.setItem(autoDlWifiKey, String(preferences.autoDownloadWifiOnly ?? true));
-    localStorage.setItem(autoDlAudioKey, String(preferences.autoDownloadAudio ?? false));
-    localStorage.setItem(initialDlKey, String(preferences.initialDownloadCompleted ?? false));
+    const ls = getSafeLocalStorage();
+    ls.setItem(enabledKey, String(preferences.globalAdhkarEnabled));
+    ls.setItem(listKey, JSON.stringify(preferences.globalAdhkarList));
+    ls.setItem(autoDlKey, String(preferences.autoDownloadWifi ?? false));
+    ls.setItem(autoDlEnKey, String(preferences.autoDownloadEnabled ?? true));
+    ls.setItem(autoDlWifiKey, String(preferences.autoDownloadWifiOnly ?? true));
+    ls.setItem(autoDlAudioKey, String(preferences.autoDownloadAudio ?? false));
+    ls.setItem(initialDlKey, String(preferences.initialDownloadCompleted ?? false));
   }, [preferences, user]);
 
   // Sync with Firestore
@@ -111,7 +117,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const unsubscribe = onSnapshot(prefsRef, (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data() as UserPreferences;
-        if (data.globalAdhkarList) {
+        if (Array.isArray(data.globalAdhkarList)) {
           setPreferences((prev) => ({
             ...prev,
             globalAdhkarEnabled: data.globalAdhkarEnabled ?? prev.globalAdhkarEnabled,
@@ -124,6 +130,8 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
           }));
         }
       }
+    }, (err) => {
+      console.warn("Preferences snapshot listener error:", err);
     });
     return () => unsubscribe();
   }, [user]);

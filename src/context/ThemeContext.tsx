@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { getSafeLocalStorage } from '../utils/safariFixes';
 
 export type ThemeModeType = 'auto' | 'manual';
 
@@ -13,13 +14,13 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeModeType>(() => {
-    const savedMode = localStorage.getItem('themeMode');
+    const savedMode = getSafeLocalStorage().getItem('themeMode');
     return (savedMode as ThemeModeType) || 'manual';
   });
 
   // Manual dark mode selection
   const [manualDark, setManualDark] = useState(() => {
-    const savedTheme = localStorage.getItem('theme');
+    const savedTheme = getSafeLocalStorage().getItem('theme');
     if (savedTheme) {
       return savedTheme === 'dark';
     }
@@ -28,11 +29,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // Track system preference
   const [systemDark, setSystemDark] = useState(() => {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    try {
+      return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)').matches
+        : false;
+    } catch {
+      return false;
+    }
   });
 
   // Listen to system changes
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handler = (e: MediaQueryListEvent) => {
       setSystemDark(e.matches);
@@ -40,14 +48,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     
     if (mediaQuery.addEventListener) {
       mediaQuery.addEventListener('change', handler);
-    } else {
+    } else if (mediaQuery.addListener) {
       mediaQuery.addListener(handler);
     }
     
     return () => {
       if (mediaQuery.removeEventListener) {
         mediaQuery.removeEventListener('change', handler);
-      } else {
+      } else if (mediaQuery.removeListener) {
         mediaQuery.removeListener(handler);
       }
     };
@@ -66,14 +74,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setThemeMode = (mode: ThemeModeType) => {
     setThemeModeState(mode);
-    localStorage.setItem('themeMode', mode);
+    getSafeLocalStorage().setItem('themeMode', mode);
   };
 
   const toggleTheme = () => {
     setThemeMode('manual');
     setManualDark(prev => {
       const newVal = !prev;
-      localStorage.setItem('theme', newVal ? 'dark' : 'light');
+      getSafeLocalStorage().setItem('theme', newVal ? 'dark' : 'light');
       return newVal;
     });
   };
