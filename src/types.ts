@@ -99,6 +99,9 @@ export interface QuranPlan {
   oldMemType?: "range" | "juz" | "surah";
   oldMemorizationRanges?: { start: number; end: number }[];
   oldMemSurahs?: string[];
+  oldMemVerseRanges?: { surah: string; start: number; end: number }[];
+  startSurah?: string;
+  startAyah?: number;
   oldMemorizationReviewMode?: 'auto' | 'custom_days' | 'custom_amount';
   oldMemorizationCustomDays?: number;
   oldMemorizationCustomAmountType?: 'pages' | 'quarter_hizb' | 'juz';

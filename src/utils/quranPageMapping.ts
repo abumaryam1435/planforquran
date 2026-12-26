@@ -214,6 +214,36 @@ export function getSurahLineEstimateOnPage(page: number, surahName: string): num
   return null;
 }
 
+export function getPageForVerse(surahName: string, ayah: number): number {
+  const meta = findSurahMeta(surahName);
+  if (!meta) return 1;
+  const targetAyah = Math.max(1, Math.min(meta.endVerse, Math.floor(ayah) || 1));
+  const targetKey = normalizeSurahKey(meta.name);
+  for (let p = meta.startPage; p <= meta.endPage; p++) {
+    const ranges = getVerseRangeForPage(p);
+    for (const r of ranges) {
+      if (normalizeSurahKey(r.surah) === targetKey && targetAyah >= r.start && targetAyah <= r.end) {
+        return p;
+      }
+    }
+  }
+  return meta.startPage;
+}
+
+export function getPagesForVerseRange(surahName: string, startAyah: number, endAyah: number): number[] {
+  const meta = findSurahMeta(surahName);
+  if (!meta) return [];
+  const s = Math.max(1, Math.min(meta.endVerse, Math.min(startAyah, endAyah)));
+  const e = Math.max(1, Math.min(meta.endVerse, Math.max(startAyah, endAyah)));
+  const startP = getPageForVerse(meta.name, s);
+  const endP = getPageForVerse(meta.name, e);
+  const pages: number[] = [];
+  for (let p = Math.min(startP, endP); p <= Math.max(startP, endP); p++) {
+    pages.push(p);
+  }
+  return pages;
+}
+
 export function normalizeSurahKey(name: string): string {
   return name
     .replace(/[\u0617-\u061A\u064B-\u065F\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED\u0670]/g, "")

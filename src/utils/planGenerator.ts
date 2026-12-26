@@ -2,7 +2,7 @@ import { addDays, format, startOfDay, getDay, isAfter, isSameDay, differenceInCa
 import { DailyAmount, Task, TaskType, QuranPlan, ProgressLog, ReviewTrack } from '../types';
 import { getSplitPartsForPage, formatVerseDescForTitle } from './pageSplitter';
 import { QURAN_QUARTERS } from './quranQuarters';
-import { getPageVerseDescription, getVerseRangeForPage, formatVerseDescription, getPageVerseSubset, getVerseSubsetFromRanges, getVerseRangesForQuarter, getVerseRangesForQuarters, getExactPagesForVerseRanges, intersectVerseRangesWithPage, mergeContiguousVerseRanges, PageSection, SURAH_METADATAList, parseVerseRangesFromArabicText, parseJuzsFromText, getVerseRangesForJuzs, getSurahLineEstimateOnPage, getSurahIndex } from './quranPageMapping';
+import { getPageVerseDescription, getVerseRangeForPage, formatVerseDescription, getPageVerseSubset, getVerseSubsetFromRanges, getVerseRangesForQuarter, getVerseRangesForQuarters, getExactPagesForVerseRanges, intersectVerseRangesWithPage, mergeContiguousVerseRanges, PageSection, SURAH_METADATAList, parseVerseRangesFromArabicText, parseJuzsFromText, getVerseRangesForJuzs, getSurahLineEstimateOnPage, getSurahIndex, getPageForVerse, getPagesForVerseRange, normalizeSurahKey } from './quranPageMapping';
 
 export const parsePlanDate = (dateStr: string | Date | undefined): Date => {
   if (!dateStr) return startOfDay(new Date());
@@ -1417,14 +1417,87 @@ function getMainSurahIndexForPage(page: number): number {
   return lastIdx >= 0 ? lastIdx : 0;
 }
 
+function getExplicitFullOldPages(plan: Partial<QuranPlan>, isSevenCastles: boolean): Set<number> {
+  const result = new Set<number>();
+  if (!isSevenCastles && !plan.hasOldMemorization) return result;
+
+  const hasVerseRanges = Array.isArray(plan.oldMemVerseRanges) && plan.oldMemVerseRanges.length > 0;
+  if (!hasVerseRanges) {
+    (plan.oldMemorizedPages || []).forEach(p => result.add(p));
+    return result;
+  }
+
+  // When partial-surah ayah ranges exist, separate whole-page old memorization from
+  // pages that were only added because they touch a partial-surah ayah range.
+  const verseOnlyPages = new Set<number>();
+  plan.oldMemVerseRanges!.forEach(vr => {
+    getPagesForVerseRange(vr.surah, vr.start, vr.end).forEach(p => verseOnlyPages.add(p));
+  });
+
+  if (plan.oldMemType === 'range' && plan.oldMemorizationRanges && plan.oldMemorizationRanges.length > 0) {
+    plan.oldMemorizationRanges.forEach(r => {
+      const minP = Math.max(1, Math.min(r.start, r.end));
+      const maxP = Math.min(604, Math.max(r.start, r.end));
+      for (let p = minP; p <= maxP; p++) result.add(p);
+    });
+  } else if (plan.oldMemType === 'surah' && plan.oldMemSurahs && plan.oldMemSurahs.length > 0) {
+    plan.oldMemSurahs.forEach(name => {
+      const idx = getSurahIndex(name);
+      if (idx >= 0) {
+        const m = SURAH_METADATAList[idx];
+        for (let p = m.startPage; p <= m.endPage; p++) result.add(p);
+      }
+    });
+  } else {
+    (plan.oldMemorizedPages || []).forEach(p => {
+      if (!verseOnlyPages.has(p)) result.add(p);
+    });
+  }
+
+  return result;
+}
+
+function getNormalizedOldMemVerseRanges(plan: Partial<QuranPlan>): { surahIdx: number; surah: string; start: number; end: number }[] {
+  if (!Array.isArray(plan.oldMemVerseRanges) || plan.oldMemVerseRanges.length === 0) return [];
+  return plan.oldMemVerseRanges
+    .map(vr => {
+      const surahIdx = getSurahIndex(vr.surah);
+      if (surahIdx < 0) return null;
+      const meta = SURAH_METADATAList[surahIdx];
+      const start = Math.max(1, Math.min(meta.endVerse, Math.min(Number(vr.start) || 1, Number(vr.end) || meta.endVerse)));
+      const end = Math.max(1, Math.min(meta.endVerse, Math.max(Number(vr.start) || 1, Number(vr.end) || meta.endVerse)));
+      return { surahIdx, surah: meta.name, start, end };
+    })
+    .filter((x): x is { surahIdx: number; surah: string; start: number; end: number } => x !== null);
+}
+
+function subtractVerseIntervals(range: VerseRange, excludedIntervals: { start: number; end: number }[]): VerseRange[] {
+  if (excludedIntervals.length === 0) return [{ ...range }];
+  const sorted = [...excludedIntervals].sort((a, b) => a.start - b.start);
+  const out: VerseRange[] = [];
+  let cursor = range.start;
+  for (const ex of sorted) {
+    if (ex.end < cursor) continue;
+    if (ex.start > range.end) break;
+    if (ex.start > cursor) {
+      out.push({ surah: range.surah, start: cursor, end: Math.min(range.end, ex.start - 1) });
+    }
+    cursor = Math.max(cursor, ex.end + 1);
+    if (cursor > range.end) break;
+  }
+  if (cursor <= range.end) {
+    out.push({ surah: range.surah, start: cursor, end: range.end });
+  }
+  return out;
+}
+
 /**
  * Builds memorization units ordered DESCENDING by surah order, while ALWAYS keeping
  * each surah's pages and ayahs strictly ASCENDING (from the beginning of the surah to its end).
  *
- * Mid-page surah boundaries are handled using estimated Madinah Mushaf line counts:
- * - Tiny 1-2 line continuation remnants (<= 2.4 lines) are merged into the same surah's
- *   adjacent page unit so no orphan tiny task is created and adjacent surahs stay pure.
- * - Substantial shared-page slices are split into clean units strictly belonging to their surah.
+ * Mid-page surah boundaries, exact starting surah/ayah, and partial-surah old memorization
+ * ayah ranges are all handled precisely so shared-page verses (such as الزمر 75 on p.467)
+ * are never dropped or mixed with old review.
  */
 export function buildDescendingSurahUnits(
   plan: QuranPlan,
@@ -1433,17 +1506,27 @@ export function buildDescendingSurahUnits(
   maxWeight?: number
 ): MemorizationUnit[] {
   const isSevenCastles = !!plan.isSevenCastles && plan.dailyAmount !== DailyAmount.JUZ_PER_PLAN;
-  const oldPages = new Set(
-    isSevenCastles || plan.hasOldMemorization ? (plan.oldMemorizedPages || []) : []
-  );
+  const oldPages = getExplicitFullOldPages(plan, isSevenCastles);
   const oldSurahSet = new Set(
     (isSevenCastles || plan.hasOldMemorization) && Array.isArray(plan.oldMemSurahs)
       ? plan.oldMemSurahs.map(name => getSurahIndex(name)).filter(idx => idx >= 0)
       : []
   );
+  const oldVerseRanges = (isSevenCastles || plan.hasOldMemorization)
+    ? getNormalizedOldMemVerseRanges(plan)
+    : [];
+  const hasAnyOldVerseRanges = oldVerseRanges.length > 0;
   const targetWeight = maxWeight !== undefined ? maxWeight : (isSevenCastles ? 42 * pagesPerDay : Infinity);
 
-  const startPage = Math.max(1, Math.min(604, Number(plan.startPage || 1)));
+  const explicitStartSurahIdx = plan.startSurah ? getSurahIndex(plan.startSurah) : -1;
+  const hasExplicitStartAyah = explicitStartSurahIdx >= 0 && typeof plan.startAyah === 'number' && plan.startAyah >= 1;
+  const explicitStartAyah = hasExplicitStartAyah
+    ? Math.max(1, Math.min(SURAH_METADATAList[explicitStartSurahIdx].endVerse, Math.floor(plan.startAyah!)))
+    : 1;
+
+  const startPage = hasExplicitStartAyah
+    ? getPageForVerse(SURAH_METADATAList[explicitStartSurahIdx].name, explicitStartAyah)
+    : Math.max(1, Math.min(604, Number(plan.startPage || 1)));
   const endPage = Math.max(1, Math.min(604, Number(plan.endPage || startPage)));
 
   const allowedPageSet: Set<number> | null = (() => {
@@ -1458,19 +1541,22 @@ export function buildDescendingSurahUnits(
     for (let p = minP; p <= maxP; p++) s.add(p);
     return s;
   })();
-  const startSurahIdx = isSevenCastles
-    ? getMainSurahIndexForPage(startPage)
-    : (() => {
-        const pages = allowedPageSet ? [...allowedPageSet] : [startPage];
-        let maxIdx = 0;
-        for (const p of pages) {
-          for (const r of getVerseRangeForPage(p)) {
-            const idx = getSurahIndex(r.surah);
-            if (idx > maxIdx) maxIdx = idx;
+
+  const startSurahIdx = hasExplicitStartAyah
+    ? explicitStartSurahIdx
+    : isSevenCastles
+      ? getMainSurahIndexForPage(startPage)
+      : (() => {
+          const pages = allowedPageSet ? [...allowedPageSet] : [startPage];
+          let maxIdx = 0;
+          for (const p of pages) {
+            for (const r of getVerseRangeForPage(p)) {
+              const idx = getSurahIndex(r.surah);
+              if (idx > maxIdx) maxIdx = idx;
+            }
           }
-        }
-        return maxIdx;
-      })();
+          return maxIdx;
+        })();
 
   const orderedSurahIndices: number[] = [];
   for (let idx = startSurahIdx; idx >= 0; idx--) {
@@ -1490,21 +1576,46 @@ export function buildDescendingSurahUnits(
 
     const sIdx = orderedSurahIndices[sPos];
     const meta = SURAH_METADATAList[sIdx];
-    const isStartingSurah = isSevenCastles && sIdx === startSurahIdx;
+    const isStartingSurah = (isSevenCastles || hasExplicitStartAyah) && sIdx === startSurahIdx;
 
-    // For the starting surah in a descending Seven Castles plan:
-    // - If all pages of this surah BEFORE startPage are already in oldPages (or startPage itself is old),
-    //   continue ascending from the first unmemorized page to the END of this surah (e.g. old=467..470, start=471 -> 471..476).
+    if (oldSurahSet.has(sIdx)) continue;
+
+    // Collect excluded ayah intervals for THIS surah from oldMemVerseRanges
+    const surahExcludedOldIntervals = oldVerseRanges
+      .filter(vr => vr.surahIdx === sIdx)
+      .map(vr => ({ start: vr.start, end: vr.end }));
+
+    const isVerseExcludedByOld = (ayah: number): boolean =>
+      surahExcludedOldIntervals.some(iv => ayah >= iv.start && ayah <= iv.end);
+
+    // Determine page end bound for the starting surah:
+    // - If an explicit startAyah is given, continue ascending to the END of this surah.
+    // - If all ayahs/pages before startPage are already old memorized (or startPage itself is old),
+    //   continue ascending to the END of this surah (e.g. old=467..470 or غافر 1..33, start=471 -> 471..476).
     // - Otherwise, start from the beginning of this surah ascending up to startPage (e.g. start=470 -> 467..470).
     let surahEndPage = meta.endPage;
-    if (isStartingSurah) {
+    if (isStartingSurah && !hasExplicitStartAyah) {
       const allBeforeMemorized = startPage > meta.startPage && (() => {
         for (let p = meta.startPage; p < startPage; p++) {
-          if (!oldPages.has(p)) return false;
+          if (oldPages.has(p)) continue;
+          const pSlice = getVerseRangeForPage(p).find(r => getSurahIndex(r.surah) === sIdx);
+          if (!pSlice) continue;
+          for (let a = pSlice.start; a <= pSlice.end; a++) {
+            if (!isVerseExcludedByOld(a)) return false;
+          }
         }
         return true;
       })();
-      surahEndPage = (allBeforeMemorized || oldPages.has(startPage))
+      const startPageSlice = getVerseRangeForPage(startPage).find(r => getSurahIndex(r.surah) === sIdx);
+      const startPageFullyOld = oldPages.has(startPage) || !!(
+        startPageSlice && (() => {
+          for (let a = startPageSlice.start; a <= startPageSlice.end; a++) {
+            if (!isVerseExcludedByOld(a)) return false;
+          }
+          return true;
+        })()
+      );
+      surahEndPage = (allBeforeMemorized || startPageFullyOld)
         ? meta.endPage
         : Math.min(meta.endPage, startPage);
     }
@@ -1515,10 +1626,9 @@ export function buildDescendingSurahUnits(
 
       if (oldPages.has(p)) {
         // Keep a tiny 1-2 line continuation remnant on a shared page when this surah itself
-        // is NOT wholly memorized and its adjacent page in the surah is unmemorized
-        // (e.g. الزمر 75 on p.467 when old=467..470, so p.466 gets الزمر 75 merged onto it).
+        // is NOT wholly memorized and its adjacent page in the surah is unmemorized.
         const pageRanges = getVerseRangeForPage(p);
-        if (pageRanges.length > 1 && !oldSurahSet.has(sIdx)) {
+        if (pageRanges.length > 1) {
           const sliceRange = pageRanges.find(r => getSurahIndex(r.surah) === sIdx);
           const sliceLines = getSurahLineEstimateOnPage(p, meta.name);
           if (sliceRange && sliceLines !== null && sliceLines <= TINY_SURAH_REMNANT_LINES) {
@@ -1540,6 +1650,12 @@ export function buildDescendingSurahUnits(
     }
     if (surahPages.length === 0) continue;
 
+    // Build excluded ayah intervals combining oldMemVerseRanges + explicit startAyah cutoff
+    const excludedIntervalsForSurah = [...surahExcludedOldIntervals];
+    if (isStartingSurah && hasExplicitStartAyah && explicitStartAyah > 1) {
+      excludedIntervalsForSurah.push({ start: 1, end: explicitStartAyah - 1 });
+    }
+
     const surahUnits: MemorizationUnit[] = [];
     let surahWeight = 0;
     let pendingStartRemnant: { page: number; range: VerseRange } | null = null;
@@ -1548,8 +1664,19 @@ export function buildDescendingSurahUnits(
       const p = surahPages[pIdx];
       const pageRanges = getVerseRangeForPage(p);
       const isSharedPage = pageRanges.length > 1;
+      const originalSlice = pageRanges.find(r => getSurahIndex(r.surah) === sIdx);
+      if (!originalSlice) continue;
 
-      if (!isSharedPage) {
+      const remainingSlices = subtractVerseIntervals(originalSlice, excludedIntervalsForSurah);
+      if (remainingSlices.length === 0) continue;
+
+      const isUnmodifiedFullPage =
+        !isSharedPage &&
+        remainingSlices.length === 1 &&
+        remainingSlices[0].start === originalSlice.start &&
+        remainingSlices[0].end === originalSlice.end;
+
+      if (isUnmodifiedFullPage) {
         const pageUnits = getPageUnits(p, pagesPerDay, plan);
         for (const u of pageUnits) {
           if (pendingStartRemnant) {
@@ -1564,61 +1691,65 @@ export function buildDescendingSurahUnits(
         continue;
       }
 
-      const sliceRange = pageRanges.find(r => getSurahIndex(r.surah) === sIdx);
-      if (!sliceRange) continue;
+      // If this page had partial clipping (due to shared page, oldMemVerseRanges, or startAyah),
+      // compute proportional estimated lines and handle tiny 1-2 line remnants cleanly.
+      const totalLinesOnPage = isSharedPage
+        ? pageRanges.reduce((sum, r) => {
+            const est = getSurahLineEstimateOnPage(p, r.surah);
+            return sum + (est !== null ? est : 6.5);
+          }, 0)
+        : 15;
+      const baseSliceLines = isSharedPage
+        ? (getSurahLineEstimateOnPage(p, meta.name) ?? 6.5)
+        : 15;
+      const fullSliceVerseCount = Math.max(1, originalSlice.end - originalSlice.start + 1);
 
-      const isCompleteShortSurahOnPage = sliceRange.start === 1 && sliceRange.end >= meta.endVerse;
-      const isEndingRemnant = !isCompleteShortSurahOnPage && sliceRange.end >= meta.endVerse && sliceRange.start > 1;
-      const isStartingRemnant = !isCompleteShortSurahOnPage && sliceRange.start === 1 && sliceRange.end < meta.endVerse;
+      for (const sliceRange of remainingSlices) {
+        const clippedRatio = Math.max(0.1, (sliceRange.end - sliceRange.start + 1) / fullSliceVerseCount);
+        const sliceLines = Number((baseSliceLines * clippedRatio).toFixed(2));
+        const isCompleteShortSurahOnPage = sliceRange.start === 1 && sliceRange.end >= meta.endVerse;
+        const isEndingRemnant = !isCompleteShortSurahOnPage && sliceRange.end >= meta.endVerse && sliceRange.start > 1;
+        const isStartingRemnant = !isCompleteShortSurahOnPage && sliceRange.start === 1 && sliceRange.end < meta.endVerse;
 
-      const sliceLines = getSurahLineEstimateOnPage(p, meta.name);
-      const totalLinesOnPage = pageRanges.reduce((sum, r) => {
-        const est = getSurahLineEstimateOnPage(p, r.surah);
-        return sum + (est !== null ? est : 6.5);
-      }, 0);
-
-      // Tiny 1-2 line continuation remnant at the END of a surah (e.g. الزمر 75 on p.467)
-      // -> merge onto the end of the previous unit of this SAME surah.
-      if (isEndingRemnant && sliceLines !== null && sliceLines <= TINY_SURAH_REMNANT_LINES) {
-        if (surahUnits.length > 0) {
-          mergeRangeIntoUnit(surahUnits[surahUnits.length - 1], sliceRange, p, 'append');
+        if (isEndingRemnant && sliceLines <= TINY_SURAH_REMNANT_LINES) {
+          if (surahUnits.length > 0) {
+            mergeRangeIntoUnit(surahUnits[surahUnits.length - 1], sliceRange, p, 'append');
+            continue;
+          }
+          const fallbackUnit: MemorizationUnit = {
+            title: `ص ${p} (${formatVerseDescription([sliceRange])})`,
+            pages: [p],
+            verseRanges: [sliceRange],
+            weight: Math.min(pagesPerDay, 0.25),
+          };
+          surahUnits.push(fallbackUnit);
+          surahWeight += fallbackUnit.weight;
+          if (accumulatedWeight + surahWeight >= targetWeight - 0.001) break;
           continue;
         }
-        // Fallback if no earlier unit of this surah was included in the plan range
-        const fallbackUnit: MemorizationUnit = {
-          title: `ص ${p} (${formatVerseDescription([sliceRange])})`,
-          pages: [p],
-          verseRanges: [sliceRange],
-          weight: Math.min(pagesPerDay, 0.25),
-        };
-        surahUnits.push(fallbackUnit);
-        surahWeight += fallbackUnit.weight;
-        if (accumulatedWeight + surahWeight >= targetWeight - 0.001) break;
-        continue;
-      }
 
-      // Tiny 1-2 line continuation remnant at the START of a surah (e.g. الذاريات 1-6 on p.520)
-      // -> merge onto the start of the next page's first unit of this SAME surah.
-      if (isStartingRemnant && sliceLines !== null && sliceLines <= TINY_SURAH_REMNANT_LINES && pIdx < surahPages.length - 1) {
-        pendingStartRemnant = { page: p, range: sliceRange };
-        continue;
-      }
-
-      const sliceUnits = getSliceUnitsForSharedPage(
-        p,
-        sliceRange,
-        pagesPerDay,
-        totalLinesOnPage,
-        sliceLines !== null ? sliceLines : 6.5,
-        plan
-      );
-      for (const u of sliceUnits) {
-        if (pendingStartRemnant) {
-          mergeRangeIntoUnit(u, pendingStartRemnant.range, pendingStartRemnant.page, 'prepend');
-          pendingStartRemnant = null;
+        if (isStartingRemnant && sliceLines <= TINY_SURAH_REMNANT_LINES && pIdx < surahPages.length - 1) {
+          pendingStartRemnant = { page: p, range: sliceRange };
+          continue;
         }
-        surahUnits.push(u);
-        surahWeight += u.weight;
+
+        const sliceUnits = getSliceUnitsForSharedPage(
+          p,
+          sliceRange,
+          pagesPerDay,
+          totalLinesOnPage,
+          sliceLines,
+          plan
+        );
+        for (const u of sliceUnits) {
+          if (pendingStartRemnant) {
+            mergeRangeIntoUnit(u, pendingStartRemnant.range, pendingStartRemnant.page, 'prepend');
+            pendingStartRemnant = null;
+          }
+          surahUnits.push(u);
+          surahWeight += u.weight;
+          if (accumulatedWeight + surahWeight >= targetWeight - 0.001) break;
+        }
         if (accumulatedWeight + surahWeight >= targetWeight - 0.001) break;
       }
       if (accumulatedWeight + surahWeight >= targetWeight - 0.001) break;
@@ -1643,6 +1774,7 @@ export function buildDescendingSurahUnits(
     accumulatedWeight += surahWeight;
   }
 
+  void hasAnyOldVerseRanges;
   return allUnits;
 }
 
@@ -1810,6 +1942,47 @@ export function getMemorizationUnits(pagesToMemorize: number[], pagesPerDay: num
       u.verseRanges = getVerseRangesForUnit(u);
     }
   });
+
+  // For ascending plans with an explicit starting surah + ayah, clip out earlier verses on the starting page
+  if (plan && plan.startSurah && plan.startAyah && plan.startAyah > 1 && pagesPerDay !== 2.5) {
+    const sIdx = getSurahIndex(plan.startSurah);
+    if (sIdx >= 0) {
+      const startPageNum = getPageForVerse(plan.startSurah, plan.startAyah);
+      const startKey = normalizeSurahKey(plan.startSurah);
+      const filtered: MemorizationUnit[] = [];
+      let started = false;
+      for (const u of allUnits) {
+        if (started) {
+          filtered.push(u);
+          continue;
+        }
+        const touchesStart = u.pages.includes(startPageNum);
+        if (!touchesStart && u.pages[0] < startPageNum) continue;
+        const keptRanges: VerseRange[] = [];
+        for (const vr of u.verseRanges || []) {
+          const vrIdx = getSurahIndex(vr.surah);
+          if (vrIdx >= 0 && vrIdx < sIdx) continue;
+          if (normalizeSurahKey(vr.surah) === startKey) {
+            if (vr.end < plan.startAyah) continue;
+            keptRanges.push({ surah: vr.surah, start: Math.max(vr.start, plan.startAyah), end: vr.end });
+          } else {
+            keptRanges.push({ ...vr });
+          }
+        }
+        if (keptRanges.length === 0) continue;
+        started = true;
+        const pageLabel = u.pages.length === 1 ? `ص ${u.pages[0]}` : `ص ${Math.min(...u.pages)}-${Math.max(...u.pages)}`;
+        const desc = formatVerseDescription(keptRanges);
+        filtered.push({
+          ...u,
+          verseRanges: keptRanges,
+          title: desc ? `${pageLabel} (${desc})` : u.title,
+        });
+      }
+      if (filtered.length > 0) return filtered;
+    }
+  }
+
   return allUnits;
 }
 
@@ -4566,6 +4739,42 @@ export const getOldMemorizedReviewTask = (date: Date, plan: QuranPlan): Task | T
     detailedText = formatDetailedPages(pagesToday, undefined, undefined, true, plan.oldMemSurahs, plan);
   }
 
+  // If partial-surah oldMemVerseRanges are specified, clip old review verseRanges and title
+  // so unmemorized ayahs sharing a page (e.g. الزمر 75 on p.467) are NOT included in old review.
+  let oldReviewVerseRanges: VerseRange[] | undefined = undefined;
+  const normalizedOldVr = getNormalizedOldMemVerseRanges(plan);
+  if (normalizedOldVr.length > 0) {
+    const explicitFullOld = getExplicitFullOldPages(plan, !!plan.isSevenCastles);
+    const currentAddedSet = new Set(currentPagesToAdd);
+    const clippedRanges: VerseRange[] = [];
+    for (const p of pagesToday) {
+      if (explicitFullOld.has(p) || currentAddedSet.has(p)) {
+        clippedRanges.push(...getVerseRangeForPage(p));
+      } else {
+        const pRanges = getVerseRangeForPage(p);
+        for (const r of pRanges) {
+          const rIdx = getSurahIndex(r.surah);
+          for (const ov of normalizedOldVr) {
+            if (ov.surahIdx === rIdx) {
+              const s = Math.max(r.start, ov.start);
+              const e = Math.min(r.end, ov.end);
+              if (s <= e) {
+                clippedRanges.push({ surah: r.surah, start: s, end: e });
+              }
+            }
+          }
+        }
+      }
+    }
+    if (clippedRanges.length > 0) {
+      oldReviewVerseRanges = mergeContiguousVerseRanges(clippedRanges);
+      const minP = Math.min(...pagesToday);
+      const maxP = Math.max(...pagesToday);
+      const pageLabel = minP === maxP ? `ص ${minP}` : `ص ${minP} إلى ${maxP}`;
+      detailedText = `${pageLabel} (${formatVerseDescription(oldReviewVerseRanges)})`;
+    }
+  }
+
   return {
     id: `old-rev-${format(targetDate, 'yyyyMMdd')}`,
     title: `مراجعة ${detailedText}`,
@@ -4573,7 +4782,8 @@ export const getOldMemorizedReviewTask = (date: Date, plan: QuranPlan): Task | T
     completed: false,
     targetCount: 1,
     currentCount: 0,
-    pages: pagesToday
+    pages: pagesToday,
+    verseRanges: oldReviewVerseRanges,
   };
 };
 

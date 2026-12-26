@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { db } from "../db/database";
 import { savePlan, pauseActivePlans } from "../db/dbSync";
@@ -32,7 +32,8 @@ import {
   Clock,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { SURAH_METADATAList } from "../utils/quranPageMapping";
+import { SURAH_METADATAList, getPageForVerse, getPagesForVerseRange } from "../utils/quranPageMapping";
+import { computeOldMemCoverage, removeJuzFromVerseRanges, formatSurahIntervalsShort } from "../utils/oldMemSync";
 import { GLOBAL_MEMORIZATION_PRESETS, GlobalMemorizationPresetInfo } from "../data/globalMemorizationPresets";
 import { GlobalPresetMemorizationSection } from "../components/plan/GlobalPresetMemorizationSection";
 
@@ -368,18 +369,78 @@ export default function CreatePlan() {
   >([{ start: 1, end: 20 }]);
   const [selectedOldJuzs, setSelectedOldJuzs] = useState<number[]>([]);
   const [selectedOldSurahs, setSelectedOldSurahs] = useState<string[]>([]);
+  const [oldMemVerseRanges, setOldMemVerseRanges] = useState<
+    { surah: string; start: number; end: number }[]
+  >([]);
+  const [useExactStartAyah, setUseExactStartAyah] = useState<boolean>(false);
+  const [startSurah, setStartSurah] = useState<string>("غافر");
+  const [startAyah, setStartAyah] = useState<number>(1);
   const [surahSearch, setSurahSearch] = useState<string>("");
 
-  const toggleOldJuz = (n: number) => {
-    setSelectedOldJuzs((prev) =>
-      prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n],
+  const oldMemCoverage = useMemo(
+    () =>
+      computeOldMemCoverage(
+        oldMemType,
+        oldMemorizationRanges,
+        selectedOldJuzs,
+        selectedOldSurahs,
+        oldMemVerseRanges,
+        JUZ_PAGES,
+      ),
+    [oldMemType, oldMemorizationRanges, selectedOldJuzs, selectedOldSurahs, oldMemVerseRanges],
+  );
+
+  const handleOldMemTabChange = (nextTab: "range" | "juz" | "surah") => {
+    if (nextTab === oldMemType) return;
+    const cov = computeOldMemCoverage(
+      oldMemType,
+      oldMemorizationRanges,
+      selectedOldJuzs,
+      selectedOldSurahs,
+      oldMemVerseRanges,
+      JUZ_PAGES,
     );
+    if (nextTab === "surah") {
+      setSelectedOldSurahs(cov.fullSurahs);
+      setOldMemVerseRanges(cov.partialVerseRanges);
+    } else if (nextTab === "juz") {
+      setSelectedOldJuzs(cov.fullJuzs);
+      setOldMemVerseRanges(cov.remainderVerseRangesForJuz);
+    } else {
+      setOldMemorizationRanges(cov.fullPageRanges);
+      setOldMemVerseRanges(cov.remainderVerseRangesForRange);
+    }
+    setOldMemType(nextTab);
+  };
+
+  const toggleOldJuz = (n: number) => {
+    if (selectedOldJuzs.includes(n)) {
+      setSelectedOldJuzs((prev) => prev.filter((x) => x !== n));
+      return;
+    }
+    if (oldMemCoverage.juzStatus[n] === "partial") {
+      setSelectedOldJuzs((prev) => [...prev, n].sort((a, b) => a - b));
+      setOldMemVerseRanges((prev) => removeJuzFromVerseRanges(prev, n, JUZ_PAGES));
+      return;
+    }
+    setSelectedOldJuzs((prev) => [...prev, n].sort((a, b) => a - b));
   };
 
   const toggleOldSurah = (name: string) => {
-    setSelectedOldSurahs((prev) =>
-      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name],
-    );
+    if (selectedOldSurahs.includes(name)) {
+      setSelectedOldSurahs((prev) => prev.filter((x) => x !== name));
+      return;
+    }
+    if (oldMemCoverage.surahStatus[name] === "partial") {
+      setSelectedOldSurahs((prev) => [...prev, name]);
+      setOldMemVerseRanges((prev) => prev.filter((vr) => vr.surah !== name));
+      return;
+    }
+    setSelectedOldSurahs((prev) => [...prev, name]);
+  };
+
+  const clearPartialOldSurah = (name: string) => {
+    setOldMemVerseRanges((prev) => prev.filter((vr) => vr.surah !== name));
   };
 
   const updateRange = (
@@ -769,9 +830,18 @@ export default function CreatePlan() {
             setFixationStartJuz(plan.fixationStartJuz);
           }
 
+          if (plan.startSurah && plan.startAyah && plan.startAyah >= 1) {
+            setUseExactStartAyah(true);
+            setStartSurah(plan.startSurah);
+            setStartAyah(plan.startAyah);
+          }
+
           if (plan.hasOldMemorization) {
             if (plan.oldMemType) {
               setOldMemType(plan.oldMemType);
+            }
+            if (Array.isArray(plan.oldMemVerseRanges) && plan.oldMemVerseRanges.length > 0) {
+              setOldMemVerseRanges(plan.oldMemVerseRanges);
             }
 
             if (plan.oldMemorizationRanges && plan.oldMemorizationRanges.length > 0) {
@@ -795,9 +865,33 @@ export default function CreatePlan() {
             }
 
             if (plan.oldMemorizedPages) {
+              const savedType: "range" | "juz" | "surah" = plan.oldMemType || "range";
+              const savedVerseRanges = Array.isArray(plan.oldMemVerseRanges) ? plan.oldMemVerseRanges : [];
+              const savedRanges =
+                plan.oldMemorizationRanges && plan.oldMemorizationRanges.length > 0
+                  ? plan.oldMemorizationRanges
+                  : (() => {
+                      const sorted = [...new Set(plan.oldMemorizedPages)].sort((a, b) => a - b);
+                      const derived: { start: number; end: number }[] = [];
+                      if (sorted.length > 0) {
+                        let curStart = sorted[0];
+                        let curEnd = sorted[0];
+                        for (let i = 1; i < sorted.length; i++) {
+                          if (sorted[i] === curEnd + 1) {
+                            curEnd = sorted[i];
+                          } else {
+                            derived.push({ start: curStart, end: curEnd });
+                            curStart = sorted[i];
+                            curEnd = sorted[i];
+                          }
+                        }
+                        derived.push({ start: curStart, end: curEnd });
+                      }
+                      return derived;
+                    })();
+
               const pagesSet = new Set(plan.oldMemorizedPages);
               const juzMatched: number[] = [];
-
               for (let j = 1; j <= 30; j++) {
                 const r = JUZ_PAGES[j];
                 if (r) {
@@ -808,33 +902,27 @@ export default function CreatePlan() {
                       break;
                     }
                   }
-                  if (allIn) {
-                    juzMatched.push(j);
-                  }
+                  if (allIn) juzMatched.push(j);
                 }
               }
-              setSelectedOldJuzs(juzMatched);
+              const savedSurahs =
+                savedType === "surah" && Array.isArray(plan.oldMemSurahs)
+                  ? plan.oldMemSurahs
+                  : [];
 
-              const surahsMatched: string[] = [];
-              SURAH_METADATAList.forEach((s) => {
-                let allInSurah = true;
-                for (let p = s.startPage; p <= s.endPage; p++) {
-                  if (!pagesSet.has(p)) {
-                    allInSurah = false;
-                    break;
-                  }
-                }
-                if (allInSurah) {
-                  const alreadyCoveredByJuz = juzMatched.some((j) => {
-                    const r = JUZ_PAGES[j];
-                    return r && s.startPage >= r.start && s.endPage <= r.end;
-                  });
-                  if (!alreadyCoveredByJuz) {
-                    surahsMatched.push(s.name);
-                  }
-                }
-              });
-              setSelectedOldSurahs(surahsMatched);
+              const cov = computeOldMemCoverage(
+                savedType,
+                savedRanges,
+                juzMatched,
+                savedSurahs,
+                savedVerseRanges,
+                JUZ_PAGES,
+              );
+              setSelectedOldJuzs(cov.fullJuzs);
+              setSelectedOldSurahs(cov.fullSurahs);
+              if (savedType === "range" && savedRanges.length === 0) {
+                setOldMemorizationRanges(cov.fullPageRanges);
+              }
             }
           }
           setIsLoaded(true);
@@ -888,6 +976,13 @@ export default function CreatePlan() {
         }
       });
     }
+
+    // Include pages touched by any partial-surah ayah ranges (kept exact by engine via oldMemVerseRanges)
+    oldMemVerseRanges.forEach((vr) => {
+      getPagesForVerseRange(vr.surah, vr.start, vr.end).forEach((p) => {
+        pagesSet.add(p);
+      });
+    });
 
     return Array.from(pagesSet).sort((a, b) => a - b);
   };
@@ -1680,6 +1775,22 @@ export default function CreatePlan() {
             ? oldMemorizationRanges
             : undefined,
         oldMemSurahs: hasOldMemorization && oldMemType === "surah" ? selectedOldSurahs : undefined,
+        oldMemVerseRanges:
+          hasOldMemorization && oldMemVerseRanges.length > 0
+            ? oldMemVerseRanges.map((vr) => ({
+                surah: vr.surah,
+                start: Math.min(vr.start, vr.end),
+                end: Math.max(vr.start, vr.end),
+              }))
+            : undefined,
+        startSurah:
+          useExactStartAyah && startSurah && dailyAmount !== DailyAmount.JUZ_PER_PLAN
+            ? startSurah
+            : undefined,
+        startAyah:
+          useExactStartAyah && startSurah && dailyAmount !== DailyAmount.JUZ_PER_PLAN
+            ? Math.max(1, Number(startAyah) || 1)
+            : undefined,
         isSevenCastles: planType === "seven_castles",
         isSevenCastlesDescending:
           (planType === "seven_castles" || planType === "juz" || planType === "global_preset") ? isSevenCastlesDescending : false,
@@ -2769,6 +2880,92 @@ export default function CreatePlan() {
                 </div>
               )}
 
+              {/* Optional Exact Starting Surah + Ayah */}
+              {dailyAmount !== DailyAmount.JUZ_PER_PLAN &&
+                (planType === "seven_castles" || planType === "memorization" || planType === "flexible" || planType === "juz") && (
+                  <div className="p-3.5 bg-gray-50/80 dark:bg-white/[0.03] rounded-2xl border border-gray-100 dark:border-white/10 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold block dark:text-white">
+                          تحديد آية البدء بدقة (اختياري)
+                        </span>
+                        <span className="text-[10px] text-gray-400 dark:text-gray-500 block">
+                          للبدء من سورة وآية محددة (مفيد عند وجود حفظ سابق في منتصف صفحة مشتركة)
+                        </span>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          className="sr-only peer"
+                          checked={useExactStartAyah}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setUseExactStartAyah(checked);
+                            if (checked && startSurah) {
+                              if (planType === "seven_castles") {
+                                setSevenCastlesStartMode("page");
+                              }
+                              setStartPage(getPageForVerse(startSurah, startAyah));
+                            }
+                          }}
+                        />
+                        <div className="w-10 h-5 bg-gray-200 dark:bg-white/10 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600 dark:peer-checked:bg-emerald-500"></div>
+                      </label>
+                    </div>
+
+                    {useExactStartAyah && (() => {
+                      const activeMeta = SURAH_METADATAList.find((s) => s.name === startSurah) || SURAH_METADATAList[0];
+                      const maxAyah = activeMeta.endVerse;
+                      const computedPage = getPageForVerse(activeMeta.name, startAyah);
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                          <div className="sm:col-span-2 space-y-1">
+                            <label className="text-[10px] font-bold text-gray-500 dark:text-gray-400">
+                              سورة البدء
+                            </label>
+                            <select
+                              value={activeMeta.name}
+                              onChange={(e) => {
+                                const nextSurah = e.target.value;
+                                setStartSurah(nextSurah);
+                                setStartAyah(1);
+                                if (planType === "seven_castles") setSevenCastlesStartMode("page");
+                                setStartPage(getPageForVerse(nextSurah, 1));
+                              }}
+                              className="w-full bg-white dark:bg-[#1A1A1A] dark:text-white border border-gray-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
+                            >
+                              {SURAH_METADATAList.map((s) => (
+                                <option key={s.name} value={s.name}>
+                                  سورة {s.name} ({s.endVerse} آية)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-gray-500 dark:text-gray-400">
+                              من الآية (ص {computedPage})
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={maxAyah}
+                              value={startAyah}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) => {
+                                const val = Math.min(maxAyah, Math.max(1, parseInt(e.target.value) || 1));
+                                setStartAyah(val);
+                                if (planType === "seven_castles") setSevenCastlesStartMode("page");
+                                setStartPage(getPageForVerse(activeMeta.name, val));
+                              }}
+                              className="w-full bg-white dark:bg-[#1A1A1A] dark:text-white border border-gray-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
               {/* Direction Toggle (Seven Castles & Juz Plan) */}
               {(planType === "seven_castles" || planType === "juz") && (
                 <div className="space-y-3 p-4 bg-gray-50 dark:bg-white/5 rounded-2xl">
@@ -3603,33 +3800,33 @@ export default function CreatePlan() {
                     <div className="flex p-1 bg-gray-50 dark:bg-black/20 rounded-xl gap-1">
                       <button
                         type="button"
-                        onClick={() => setOldMemType("range")}
+                        onClick={() => handleOldMemTabChange("range")}
                         className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
                           oldMemType === "range"
                             ? "bg-emerald-600 text-white shadow-md dark:bg-emerald-600 dark:text-white"
-                            : "text-gray-400"
+                            : "text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         }`}
                       >
                         تحديد بالنطاقات (الصفحات)
                       </button>
                       <button
                         type="button"
-                        onClick={() => setOldMemType("juz")}
+                        onClick={() => handleOldMemTabChange("juz")}
                         className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
                           oldMemType === "juz"
                             ? "bg-emerald-600 text-white shadow-md dark:bg-emerald-600 dark:text-white"
-                            : "text-gray-400"
+                            : "text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         }`}
                       >
                         تحديد بالأجزاء
                       </button>
                       <button
                         type="button"
-                        onClick={() => setOldMemType("surah")}
+                        onClick={() => handleOldMemTabChange("surah")}
                         className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
                           oldMemType === "surah"
                             ? "bg-emerald-600 text-white shadow-md dark:bg-emerald-600 dark:text-white"
-                            : "text-gray-400"
+                            : "text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                         }`}
                       >
                         تحديد بالسور
@@ -3643,18 +3840,25 @@ export default function CreatePlan() {
                           <span className="font-bold text-gray-600 dark:text-gray-300">
                             نطاقات المحفوظ القديم ({oldMemorizationRanges.length}):
                           </span>
-                          {oldMemorizationRanges.length > 1 && (
+                          {oldMemorizationRanges.length > 0 && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setOldMemorizationRanges([{ start: 1, end: 20 }])
-                              }
+                              onClick={() => {
+                                setOldMemorizationRanges([]);
+                                setOldMemVerseRanges([]);
+                              }}
                               className="text-red-500 hover:underline text-[10px]"
                             >
-                              إعادة تعيين النطاقات
+                              مسح النطاقات
                             </button>
                           )}
                         </div>
+
+                        {oldMemorizationRanges.length === 0 && (
+                          <div className="p-3 rounded-xl border border-dashed border-amber-500/30 bg-white/60 dark:bg-black/20 text-[11px] text-gray-500 dark:text-gray-400 text-center">
+                            لا توجد نطاقات صفحات كاملة محددة حالياً. أضف نطاقاً جديداً أو حدد من تبويب الأجزاء أو السور.
+                          </div>
+                        )}
 
                         <div className="space-y-2.5">
                           {oldMemorizationRanges.map((range, index) => {
@@ -3678,20 +3882,18 @@ export default function CreatePlan() {
                                     <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-white/5 px-2 py-0.5 rounded-md">
                                       {pagesInRange} صفحة
                                     </span>
-                                    {oldMemorizationRanges.length > 1 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setOldMemorizationRanges((prev) =>
-                                            prev.filter((_, i) => i !== index),
-                                          );
-                                        }}
-                                        className="text-red-500 hover:text-red-700 dark:hover:text-red-400 p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 transition-all"
-                                        title="حذف هذا النطاق"
-                                      >
-                                        <Trash2 className="w-4 h-4" />
-                                      </button>
-                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOldMemorizationRanges((prev) =>
+                                          prev.filter((_, i) => i !== index),
+                                        );
+                                      }}
+                                      className="text-red-500 hover:text-red-700 dark:hover:text-red-400 p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 transition-all"
+                                      title="حذف هذا النطاق"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
                                   </div>
                                 </div>
 
@@ -3794,11 +3996,12 @@ export default function CreatePlan() {
                           <div className="flex gap-2">
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
                                 setSelectedOldJuzs(
                                   Array.from({ length: 30 }, (_, i) => i + 1),
-                                )
-                              }
+                                );
+                                setOldMemVerseRanges([]);
+                              }}
                               className="text-[#D4AF37] hover:underline font-bold text-[10px]"
                             >
                               تحديد الكل
@@ -3806,36 +4009,56 @@ export default function CreatePlan() {
                             <span className="text-gray-300">|</span>
                             <button
                               type="button"
-                              onClick={() => setSelectedOldJuzs([])}
+                              onClick={() => {
+                                setSelectedOldJuzs([]);
+                                setOldMemVerseRanges([]);
+                              }}
                               className="text-gray-400 hover:underline text-[10px]"
                             >
                               إلغاء الكل
                             </button>
                           </div>
                         </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[10px] text-gray-500 dark:text-gray-400">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-[#1A2E1A] dark:bg-[#D4AF37] inline-block" />
+                            جزء كامل
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded border-2 border-dashed border-amber-500 dark:border-[#D4AF37] bg-amber-50 dark:bg-amber-950/30 inline-block" />
+                            محفوظ جزئياً (اضغط لإكماله كاملاً)
+                          </span>
+                        </div>
                         <div className="grid grid-cols-5 gap-2 max-h-48 overflow-y-auto pr-1">
                           {Array.from({ length: 30 }, (_, i) => i + 1).map(
                             (n) => {
+                              const status = oldMemCoverage.juzStatus[n];
                               const isSelected = selectedOldJuzs.includes(n);
+                              const isPartial = !isSelected && status === "partial";
                               return (
                                 <button
                                   key={n}
                                   type="button"
-                                  onClick={() => {
-                                    setSelectedOldJuzs((prev) =>
-                                      prev.includes(n)
-                                        ? prev.filter((x) => x !== n)
-                                        : [...prev, n],
-                                    );
-                                  }}
-                                  className={`py-2 rounded-xl text-xs font-bold transition-all flex flex-col items-center gap-1 ${
+                                  title={
+                                    isPartial
+                                      ? `الجزء ${n} محفوظ جزئياً — اضغط لتحديده كاملاً`
+                                      : `الجزء ${n}`
+                                  }
+                                  onClick={() => toggleOldJuz(n)}
+                                  className={`py-2 rounded-xl text-xs font-bold transition-all flex flex-col items-center gap-0.5 ${
                                     isSelected
-                                      ? "bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm"
-                                      : "bg-gray-50 dark:bg-white/5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                                      ? "bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm border-2 border-transparent"
+                                      : isPartial
+                                        ? "border-2 border-dashed border-amber-500 dark:border-[#D4AF37] bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 hover:bg-amber-100/80 dark:hover:bg-amber-900/40"
+                                        : "bg-gray-50 dark:bg-white/5 text-gray-400 border-2 border-transparent hover:bg-gray-100 dark:hover:bg-white/10"
                                   }`}
                                 >
-                                  <span>جزء</span>
-                                  <span className="text-xs">{n}</span>
+                                  <span>جزء {n}</span>
+                                  {isPartial && (
+                                    <span className="text-[9px] font-bold opacity-85 leading-none">
+                                      جزئي
+                                    </span>
+                                  )}
                                 </button>
                               );
                             },
@@ -3858,12 +4081,23 @@ export default function CreatePlan() {
 
                         <div className="flex justify-between items-center text-xs">
                           <span className="font-bold text-gray-500 dark:text-gray-400">
-                            السور المحددة ({selectedOldSurahs.length})
+                            السور الكاملة ({selectedOldSurahs.length})
+                            {(() => {
+                              const partialCount = SURAH_METADATAList.filter(
+                                (s) =>
+                                  !selectedOldSurahs.includes(s.name) &&
+                                  oldMemCoverage.surahStatus[s.name] === "partial",
+                              ).length;
+                              return partialCount > 0 ? ` • الجزئية (${partialCount})` : "";
+                            })()}
                           </span>
-                          {selectedOldSurahs.length > 0 && (
+                          {(selectedOldSurahs.length > 0 || oldMemVerseRanges.length > 0) && (
                             <button
                               type="button"
-                              onClick={() => setSelectedOldSurahs([])}
+                              onClick={() => {
+                                setSelectedOldSurahs([]);
+                                setOldMemVerseRanges([]);
+                              }}
                               className="text-red-500 hover:underline text-[10px]"
                             >
                               مسح التحديد
@@ -3871,40 +4105,251 @@ export default function CreatePlan() {
                           )}
                         </div>
 
-                        <div className="grid grid-cols-3 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                        <div className="flex flex-wrap items-center gap-3 text-[10px] text-gray-500 dark:text-gray-400">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-[#1A2E1A] dark:bg-[#D4AF37] inline-block" />
+                            سورة كاملة
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded border-2 border-dashed border-amber-500 dark:border-[#D4AF37] bg-amber-50 dark:bg-amber-950/30 inline-block" />
+                            محفوظة جزئياً (اضغط لإكمالها كاملة)
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-1">
                           {SURAH_METADATAList.filter((s) =>
                             s.name.includes(surahSearch),
                           ).map((s) => {
-                            const isSelected = selectedOldSurahs.includes(
-                              s.name,
-                            );
+                            const isSelected = selectedOldSurahs.includes(s.name);
+                            const isPartial =
+                              !isSelected &&
+                              oldMemCoverage.surahStatus[s.name] === "partial";
+                            const partialIntervals = isPartial
+                              ? oldMemCoverage.verseMap[s.name] || []
+                              : [];
+                            const partialLabel = isPartial
+                              ? formatSurahIntervalsShort(partialIntervals)
+                              : "";
                             return (
-                              <button
-                                key={s.name}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedOldSurahs((prev) =>
-                                    prev.includes(s.name)
-                                      ? prev.filter((x) => x !== s.name)
-                                      : [...prev, s.name],
-                                  );
-                                }}
-                                className={`py-2 px-1 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center gap-1 border ${
-                                  isSelected
-                                    ? "bg-[#1A2E1A] dark:bg-[#D4AF37] border-transparent text-white dark:text-[#1A1A1A] shadow-sm"
-                                    : "bg-gray-50/50 dark:bg-white/5 border-transparent text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
-                                }`}
-                              >
-                                {isSelected && (
-                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                              <div key={s.name} className="relative group">
+                                <button
+                                  type="button"
+                                  title={
+                                    isPartial
+                                      ? `سورة ${s.name} محفوظة جزئياً (الآيات ${partialLabel}) — اضغط لتحديدها كاملة`
+                                      : `سورة ${s.name}`
+                                  }
+                                  onClick={() => toggleOldSurah(s.name)}
+                                  className={`w-full py-2 px-1.5 rounded-xl text-xs font-bold transition-all text-center flex flex-col items-center justify-center gap-0.5 ${
+                                    isSelected
+                                      ? "bg-[#1A2E1A] dark:bg-[#D4AF37] border-2 border-transparent text-white dark:text-[#1A1A1A] shadow-sm"
+                                      : isPartial
+                                        ? "border-2 border-dashed border-amber-500 dark:border-[#D4AF37] bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 hover:bg-amber-100/80 dark:hover:bg-amber-900/40"
+                                        : "bg-gray-50/50 dark:bg-white/5 border-2 border-transparent text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                                  }`}
+                                >
+                                  <span className="flex items-center justify-center gap-1 max-w-full">
+                                    {isSelected && (
+                                      <Check className="w-3 h-3 shrink-0" />
+                                    )}
+                                    <span className="truncate">{s.name}</span>
+                                  </span>
+                                  {isPartial && (
+                                    <span className="text-[9px] font-bold opacity-85 leading-none truncate max-w-full">
+                                      جزئي ({partialLabel})
+                                    </span>
+                                  )}
+                                </button>
+                                {isPartial && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      clearPartialOldSurah(s.name);
+                                    }}
+                                    title={`إزالة سورة ${s.name} من المحفوظ القديم`}
+                                    className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow-sm hover:bg-red-600 transition-colors"
+                                  >
+                                    ×
+                                  </button>
                                 )}
-                                <span className="truncate">{s.name}</span>
-                              </button>
+                              </div>
                             );
                           })}
                         </div>
                       </div>
                     )}
+
+                    {/* Partial Surah Ayah Ranges (combinable with page ranges, juzs, or full surahs) */}
+                    <div className="space-y-2.5 pt-3 border-t border-amber-500/15">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-amber-900 dark:text-amber-200 block">
+                            سورة محفوظة جزئياً (من آية إلى آية)
+                          </span>
+                          <span className="text-[10px] text-gray-500 dark:text-gray-400 block">
+                            يمكنك إضافتها بجانب النطاقات أو السور الكاملة حتى لا تُحسب آيات السورة المجاورة ضمن المحفوظ القديم
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOldMemVerseRanges((prev) => [
+                              ...prev,
+                              { surah: "غافر", start: 1, end: 33 },
+                            ]);
+                          }}
+                          className="shrink-0 py-1.5 px-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة آيات سورة</span>
+                        </button>
+                      </div>
+
+                      {oldMemVerseRanges.length > 0 && (() => {
+                        const indexed = oldMemVerseRanges.map((vr, idx) => {
+                          const meta = SURAH_METADATAList.find((s) => s.name === vr.surah) || SURAH_METADATAList[0];
+                          const minV = Math.min(vr.start, vr.end);
+                          const maxSelV = Math.max(vr.start, vr.end);
+                          const isFullCarryover = oldMemType !== "surah" && minV <= 1 && maxSelV >= meta.endVerse;
+                          return { vr, idx, meta, isFullCarryover };
+                        });
+                        const fullCarryover = indexed.filter((x) => x.isFullCarryover);
+                        const partialItems = indexed.filter((x) => !x.isFullCarryover);
+                        return (
+                          <div className="space-y-2">
+                            {fullCarryover.length > 0 && (
+                              <div className="p-2.5 bg-white/70 dark:bg-black/20 rounded-xl border border-amber-500/15 space-y-1.5">
+                                <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 block">
+                                  سور كاملة مرتبطة من تبويب السور ({fullCarryover.length}):
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {fullCarryover.map(({ idx, meta }) => (
+                                    <span
+                                      key={idx}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1A2E1A]/10 dark:bg-[#D4AF37]/15 text-[#1A2E1A] dark:text-[#D4AF37] text-[10px] font-bold"
+                                    >
+                                      <span>سورة {meta.name}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setOldMemVerseRanges((prev) => prev.filter((_, i) => i !== idx))
+                                        }
+                                        title={`إزالة سورة ${meta.name}`}
+                                        className="text-red-500 hover:text-red-700 font-bold"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {partialItems.map(({ vr, idx, meta }, displayIdx) => {
+                              const maxV = meta.endVerse;
+                              const touchedPages = getPagesForVerseRange(meta.name, vr.start, vr.end);
+                              const pLabel = touchedPages.length === 1
+                                ? `ص ${touchedPages[0]}`
+                                : touchedPages.length > 1
+                                  ? `ص ${touchedPages[0]}-${touchedPages[touchedPages.length - 1]}`
+                                  : "";
+                              return (
+                                <div
+                                  key={idx}
+                                  className="p-3 bg-white dark:bg-black/30 rounded-xl border border-dashed border-amber-500/40 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-[#1A2E1A] dark:text-[#D4AF37]">
+                                      نطاق آيات {displayIdx + 1} {pLabel ? `(${pLabel})` : ""}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setOldMemVerseRanges((prev) => prev.filter((_, i) => i !== idx))
+                                      }
+                                      className="text-red-500 hover:text-red-700 p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 transition-all"
+                                      title="حذف النطاق"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                    <div className="col-span-2 space-y-1">
+                                      <label className="text-[10px] font-bold text-gray-500 dark:text-gray-400">
+                                        السورة
+                                      </label>
+                                      <select
+                                        value={meta.name}
+                                        onChange={(e) => {
+                                          const nextName = e.target.value;
+                                          const nextMeta = SURAH_METADATAList.find((s) => s.name === nextName);
+                                          setOldMemVerseRanges((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx
+                                                ? { surah: nextName, start: 1, end: Math.min(nextMeta?.endVerse || 1, item.end || 1) }
+                                                : item,
+                                            ),
+                                          );
+                                        }}
+                                        className="w-full bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs font-bold focus:ring-2 focus:ring-[#D4AF37] outline-none"
+                                      >
+                                        {SURAH_METADATAList.map((s) => (
+                                          <option key={s.name} value={s.name}>
+                                            سورة {s.name} ({s.endVerse} آية)
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div className="space-y-1">
+                                      <label className="text-[10px] font-bold text-gray-500 dark:text-gray-400">
+                                        من الآية
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={maxV}
+                                        value={vr.start}
+                                        onFocus={(e) => e.target.select()}
+                                        onChange={(e) => {
+                                          const val = Math.min(maxV, Math.max(1, parseInt(e.target.value) || 1));
+                                          setOldMemVerseRanges((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, start: val } : item,
+                                            ),
+                                          );
+                                        }}
+                                        className="w-full bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs font-bold focus:ring-2 focus:ring-[#D4AF37] outline-none"
+                                      />
+                                    </div>
+                                    <div className="space-y-1">
+                                      <label className="text-[10px] font-bold text-gray-500 dark:text-gray-400">
+                                        إلى الآية
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={maxV}
+                                        value={vr.end}
+                                        onFocus={(e) => e.target.select()}
+                                        onChange={(e) => {
+                                          const val = Math.min(maxV, Math.max(1, parseInt(e.target.value) || 1));
+                                          setOldMemVerseRanges((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, end: val } : item,
+                                            ),
+                                          );
+                                        }}
+                                        className="w-full bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs font-bold focus:ring-2 focus:ring-[#D4AF37] outline-none"
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
 
                     {/* Old Mem Review Mode Selector */}
                     <div className="space-y-3 pt-3 border-t border-amber-500/10">
