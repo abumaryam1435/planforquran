@@ -87,14 +87,50 @@ export function generatePlanExportPackage(plan: QuranPlan): ExportedQuranPlanPac
   };
 }
 
+export function getDailyAmountArabic(plan: Partial<QuranPlan>): string {
+  if (plan.isFamiBiShawq) return 'الختمة_الأسبوعية';
+  if (plan.planType === 'review') {
+    if (plan.reviewAmountType === 'pages') {
+      return `${plan.reviewPageAmount || 20}_صفحة`;
+    }
+    if (plan.reviewJuzAmount) {
+      return `${plan.reviewJuzAmount}_أجزاء`;
+    }
+    return '';
+  }
+
+  const dailyAmountMap: Record<string, string> = {
+    quarter_page: 'ربع_صفحة',
+    half_page: 'نصف_صفحة',
+    one_page: 'صفحة_واحدة',
+    two_pages: 'صفحتان',
+    quarter_hizb: 'ربع_حزب',
+    three_pages: '3_صفحات',
+    four_pages: '4_صفحات',
+    five_pages: '5_صفحات',
+    juz_per_plan: 'جزء_لكل_خطة',
+  };
+  return plan.dailyAmount ? dailyAmountMap[plan.dailyAmount] || '' : '';
+}
+
+export function getPlanExportFileName(plan: Partial<QuranPlan>, fileFormat: 'qplan' | 'json' = 'qplan'): string {
+  const rawName = (plan.name || getPlanTypeArabic(plan)).trim();
+  const cleanName = rawName
+    .replace(/[\s/\\:*?"<>|]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+  const amountLabel = getDailyAmountArabic(plan);
+  const nameHasPrefix = cleanName.startsWith('خطة_') || cleanName.startsWith('منظومة_') || cleanName === 'خطة';
+  const baseName = nameHasPrefix ? cleanName : `خطة_${cleanName}`;
+  const fullBase = amountLabel ? `${baseName}_${amountLabel}` : baseName;
+  return `${fullBase}.${fileFormat}`;
+}
+
 export function exportPlanToFile(plan: QuranPlan, fileFormat: 'qplan' | 'json' = 'qplan'): { fileName: string; jsonString: string } {
   const pkg = generatePlanExportPackage(plan);
   const jsonString = JSON.stringify(pkg, null, 2);
 
-  const rawName = plan.name || getPlanTypeArabic(plan);
-  const cleanName = rawName.replace(/[\s\/\\:*?"<>|]+/g, '_');
-  const dateStr = format(new Date(), 'yyyy-MM-dd');
-  const fileName = `خطة_${cleanName}_${dateStr}.${fileFormat}`;
+  const fileName = getPlanExportFileName(plan, fileFormat);
 
   const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);

@@ -2779,8 +2779,8 @@ export default function CreatePlan() {
                       </span>
                       <span className="text-[10px] text-gray-400 dark:text-gray-500 block">
                         {planType === "juz"
-                          ? "تنازلي للحفظ من نهاية الجزء إلى بدايته (مثل البدء من سورة الناس أو آخر صفحات الجزء)"
-                          : "تنازلي للحفظ من نهاية المصحف إلى البداية"}
+                          ? "تنازلي حسب ترتيب السور (مع حفظ كل سورة من بدايتها إلى نهايتها)"
+                          : "تنازلي حسب ترتيب السور من بداية كل سورة إلى نهايتها"}
                       </span>
                     </div>
                     <div className="flex bg-white dark:bg-[#1A1A1A] p-1 rounded-xl border border-gray-100 dark:border-white/5">

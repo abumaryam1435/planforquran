@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { saveProgress, savePlan } from '../db/dbSync';
-import { getTasksForDate, parsePlanDate, getReviewPlanCycleDays } from '../utils/planGenerator';
+import { getTasksForDate, parsePlanDate, getReviewPlanCycleDays, getPlanLastMemorizationDate, isPlanDescending } from '../utils/planGenerator';
 import { Task, ProgressLog, TaskType } from '../types';
 import { useAudio } from '../context/AudioContext';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -318,6 +318,8 @@ export default function Tasks() {
         currentDate = addDays(currentDate, 1);
       }
     } else {
+      const isDescending = isPlanDescending(activePlan);
+      const lastMemDate = isDescending ? getPlanLastMemorizationDate(activePlan) : null;
       while (iterations < maxSafety) {
         const tasks = getTasksForDate(currentDate, activePlan, []);
         const d = currentDate.getDay(); // 0 (Sun) to 6 (Sat)
@@ -332,14 +334,17 @@ export default function Tasks() {
 
         dates.push(new Date(currentDate));
           
-        const memTask = tasks.find(t => t.type === 'memorization');
-        if (memTask && memTask.pages) {
-          const isDescending = !!activePlan.isSevenCastlesDescending || activePlan.startPage > activePlan.endPage;
-          const reachedEnd = isDescending
-            ? Math.min(...memTask.pages) <= activePlan.endPage
-            : Math.max(...memTask.pages) >= activePlan.endPage;
-          if (reachedEnd) {
-              juzFinished = true;
+        if (isDescending && lastMemDate) {
+          if (startOfDay(currentDate).getTime() >= startOfDay(lastMemDate).getTime()) {
+            juzFinished = true;
+          }
+        } else {
+          const memTask = tasks.find(t => t.type === 'memorization');
+          if (memTask && memTask.pages) {
+            const reachedEnd = Math.max(...memTask.pages) >= activePlan.endPage;
+            if (reachedEnd) {
+                juzFinished = true;
+            }
           }
         }
         currentDate = addDays(currentDate, 1);

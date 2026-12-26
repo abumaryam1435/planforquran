@@ -41,7 +41,7 @@ import {
 import { useState, useRef, useEffect } from "react";
 import { startOfDay, isAfter } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
-import { getTasksForDate, JUZ_PAGES, getSevenCastlesPortionsTable, getSevenCastlesDurationWeeks, getReviewPlanCycleDays, parsePlanDate } from "../utils/planGenerator";
+import { getTasksForDate, JUZ_PAGES, getSevenCastlesPortionsTable, getSevenCastlesDurationWeeks, getReviewPlanCycleDays, parsePlanDate, getPlanLastMemorizationDate, isPlanDescending } from "../utils/planGenerator";
 import { SURAH_METADATAList } from "../utils/quranPageMapping";
 import { format, addDays, differenceInCalendarDays } from "date-fns";
 import { ar } from "date-fns/locale";
@@ -581,9 +581,8 @@ export default function Settings() {
             : Math.max(...activePlan.memorizationTargetPages)
           : Number(activePlan.endPage);
 
-      const isDescending =
-        !!activePlan.isSevenCastlesDescending ||
-        activePlan.startPage > activePlan.endPage;
+      const isDescending = isPlanDescending(activePlan);
+      const lastMemDate = isDescending ? getPlanLastMemorizationDate(activePlan) : null;
 
       while (iterations < maxSafety) {
         const tasks = getTasksForDate(currentDate, activePlan, []);
@@ -630,13 +629,17 @@ export default function Settings() {
           tasks: tasks,
         });
 
-        const memTask = tasks.find((t) => t.type === "memorization");
-        if (memTask && memTask.pages && memTask.pages.length > 0) {
-          const reachedEnd = isDescending
-            ? Math.min(...memTask.pages) <= targetEndPage
-            : Math.max(...memTask.pages) >= targetEndPage;
-          if (reachedEnd) {
+        if (isDescending && lastMemDate) {
+          if (startOfDay(currentDate).getTime() >= startOfDay(lastMemDate).getTime()) {
             juzFinished = true;
+          }
+        } else {
+          const memTask = tasks.find((t) => t.type === "memorization");
+          if (memTask && memTask.pages && memTask.pages.length > 0) {
+            const reachedEnd = Math.max(...memTask.pages) >= targetEndPage;
+            if (reachedEnd) {
+              juzFinished = true;
+            }
           }
         }
 
@@ -1550,6 +1553,7 @@ export default function Settings() {
         three_pages: "3_صفحات",
         four_pages: "4_صفحات",
         five_pages: "5_صفحات",
+        juz_per_plan: "جزء_لكل_خطة",
       };
 
       const amountSuffix =
@@ -1570,7 +1574,8 @@ export default function Settings() {
           .replace(/[^()0-9a-zA-Z\u0600-\u06FF\-_]/g, "");
       };
 
-      const rawFileName = stylePrefix + descriptionStr + amountSuffix;
+      const effectiveDesc = activePlan.name?.trim() ? activePlan.name.trim() : descriptionStr;
+      const rawFileName = stylePrefix + effectiveDesc + amountSuffix;
       const fileName = `${sanitizeForFilename(rawFileName)}.pdf`;
 
       // MODE: PRINT

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Modal } from '../ui/Modal';
 import { Download, Share2, Copy, Check, Sparkles, BookOpen, Layers, ShieldCheck, FileText, MessageCircle } from 'lucide-react';
-import { exportPlanToFile, exportPlanToString, exportPlanToCompactString, getPlanSummaryText, getPlanTypeArabic } from '../../utils/planSharing';
+import { exportPlanToFile, exportPlanToString, exportPlanToCompactString, getPlanSummaryText, getPlanTypeArabic, getPlanExportFileName } from '../../utils/planSharing';
 import { QuranPlan } from '../../types';
 
 interface ExportPlanModalProps {
@@ -45,7 +45,7 @@ export function ExportPlanModal({ isOpen, onClose, plan }: ExportPlanModalProps)
     try {
       const prettyCode = exportPlanToString(plan);
       const compactCode = exportPlanToCompactString(plan);
-      const cleanFileName = `خطة_${planName.replace(/[\s\/\\:*?"<>|]+/g, '_')}.json`;
+      const cleanFileName = getPlanExportFileName(plan, 'json');
       const file = new File([prettyCode], cleanFileName, { type: 'application/json' });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
