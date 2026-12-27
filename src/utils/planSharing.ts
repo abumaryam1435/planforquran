@@ -93,6 +93,10 @@ export function getDailyAmountArabic(plan: Partial<QuranPlan>): string {
     if (plan.reviewAmountType === 'pages') {
       return `${plan.reviewPageAmount || 20}_صفحة`;
     }
+    if (plan.reviewAmountType === 'quarter_hizb') {
+      const n = plan.reviewQuarterHizbAmount || 1;
+      return n === 1 ? 'ربع_حزب' : `${n}_أرباع_حزب`;
+    }
     if (plan.reviewJuzAmount) {
       return `${plan.reviewJuzAmount}_أجزاء`;
     }

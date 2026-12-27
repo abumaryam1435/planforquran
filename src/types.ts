@@ -62,8 +62,9 @@ export interface ReviewTrack {
   selectedReviewJuzs?: number[];
   selectedReviewSurahs?: string[];
   reviewPages?: number[];
-  reviewAmountType: 'juz' | 'pages';
+  reviewAmountType: 'juz' | 'pages' | 'quarter_hizb';
   reviewJuzAmount?: number;
+  reviewQuarterHizbAmount?: number;
   reviewPageAmount?: number;
   startJuz?: number;
   specificReviewType?: 'juz' | 'surah';
@@ -82,9 +83,11 @@ export interface QuranPlan {
   updatedAt: string;
   planType?: PlanType;
   reviewJuzAmount?: number;
-  reviewAmountType?: 'juz' | 'pages';
+  reviewAmountType?: 'juz' | 'pages' | 'quarter_hizb';
+  reviewQuarterHizbAmount?: number;
   reviewPageAmount?: number;
-  fixationAmountType?: string; // 'juz', 'hizb', 'half_hizb', 'quarter_hizb', 'two_pages', 'one_page'
+  fixationAmountType?: string; // 'juz', 'hizb', 'half_hizb', 'quarter_hizb', 'two_pages', 'page', 'custom_pages'
+  fixationCustomPages?: number;
   fixationRepetitions?: number;
   dailyFixationRepetitions?: number;
   weeklyReviewRepetitions?: number;

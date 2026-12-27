@@ -275,6 +275,12 @@ export default function CreatePlan() {
         return "الصفحتين";
       case "page":
         return "الصفحة";
+      case "custom_pages":
+        return fixationCustomPages === 1
+          ? "الصفحة"
+          : fixationCustomPages === 2
+            ? "الصفحتين"
+            : `${fixationCustomPages} صفحات`;
       default:
         return "المقدار";
     }
@@ -325,11 +331,13 @@ export default function CreatePlan() {
 
   // Review State
   const [reviewJuzAmount, setReviewJuzAmount] = useState<number>(3);
-  const [reviewAmountType, setReviewAmountType] = useState<"juz" | "pages">(
+  const [reviewAmountType, setReviewAmountType] = useState<"juz" | "pages" | "quarter_hizb">(
     "juz",
   );
+  const [reviewQuarterHizbAmount, setReviewQuarterHizbAmount] = useState<number>(1);
   const [reviewPageAmount, setReviewPageAmount] = useState<number>(10);
   const [fixationAmountType, setFixationAmountType] = useState<string>("hizb");
+  const [fixationCustomPages, setFixationCustomPages] = useState<number>(3);
   const [fixationRepetitions, setFixationRepetitions] = useState<number>(4);
   const [fixationRepetitionMode, setFixationRepetitionMode] = useState<
     "entire_portion" | "page_by_page"
@@ -688,11 +696,17 @@ export default function CreatePlan() {
           if (plan.reviewAmountType !== undefined) {
             setReviewAmountType(plan.reviewAmountType);
           }
+          if (plan.reviewQuarterHizbAmount !== undefined) {
+            setReviewQuarterHizbAmount(plan.reviewQuarterHizbAmount);
+          }
           if (plan.reviewPageAmount !== undefined) {
             setReviewPageAmount(plan.reviewPageAmount);
           }
           if (plan.fixationAmountType !== undefined) {
             setFixationAmountType(plan.fixationAmountType);
+          }
+          if (plan.fixationCustomPages !== undefined) {
+            setFixationCustomPages(plan.fixationCustomPages);
           }
           if (plan.fixationRepetitions !== undefined) {
             setFixationRepetitions(plan.fixationRepetitions);
@@ -777,6 +791,7 @@ export default function CreatePlan() {
             if (mainTrack.selectedReviewSurahs !== undefined) setSelectedReviewSurahs(mainTrack.selectedReviewSurahs);
             if (mainTrack.reviewAmountType !== undefined) setReviewAmountType(mainTrack.reviewAmountType);
             if (mainTrack.reviewJuzAmount !== undefined) setReviewJuzAmount(mainTrack.reviewJuzAmount);
+            if (mainTrack.reviewQuarterHizbAmount !== undefined) setReviewQuarterHizbAmount(mainTrack.reviewQuarterHizbAmount);
             if (mainTrack.reviewPageAmount !== undefined) setReviewPageAmount(mainTrack.reviewPageAmount);
             if (mainTrack.startJuz !== undefined) setReviewStartJuz(mainTrack.startJuz);
             setReviewTracks(additionalTracks);
@@ -1347,7 +1362,9 @@ export default function CreatePlan() {
       let dailyPages =
         reviewAmountType === "pages"
           ? reviewPageAmount || 10
-          : (reviewJuzAmount || 1) * 20;
+          : reviewAmountType === "quarter_hizb"
+            ? (reviewQuarterHizbAmount || 1) * 2.5
+            : (reviewJuzAmount || 1) * 20;
       let targetPagesCount = reviewPagesCount;
       if (includeFixation && fixationAmountType) {
         const isSpecFix = fixationRangeMode !== "full";
@@ -1370,6 +1387,9 @@ export default function CreatePlan() {
             break;
           case "page":
             dailyPages = 1;
+            break;
+          case "custom_pages":
+            dailyPages = Math.max(1, Number(fixationCustomPages) || 3);
             break;
         }
       }
@@ -2232,6 +2252,10 @@ export default function CreatePlan() {
           reviewJuzAmount:
             reviewAmountType === "juz" ? reviewJuzAmount : undefined,
           reviewAmountType,
+          reviewQuarterHizbAmount:
+            reviewAmountType === "quarter_hizb"
+              ? Math.max(1, Number(reviewQuarterHizbAmount) || 1)
+              : undefined,
           reviewPageAmount:
             reviewAmountType === "pages" ? Number(reviewPageAmount) : undefined,
           startJuz: reviewRangeMode === "full" ? Number(reviewStartJuz) : undefined,
@@ -2246,6 +2270,10 @@ export default function CreatePlan() {
               reviewPages: isSpec ? reviewPagesList : undefined,
               reviewAmountType,
               reviewJuzAmount,
+              reviewQuarterHizbAmount:
+                reviewAmountType === "quarter_hizb"
+                  ? Math.max(1, Number(reviewQuarterHizbAmount) || 1)
+                  : undefined,
               reviewPageAmount,
               startJuz: reviewRangeMode === "full" ? Number(reviewStartJuz) : undefined,
             },
@@ -2264,6 +2292,10 @@ export default function CreatePlan() {
             })
           ],
           fixationAmountType,
+          fixationCustomPages:
+            fixationAmountType === "custom_pages"
+              ? Math.max(1, Number(fixationCustomPages) || 3)
+              : undefined,
           fixationRepetitions,
           fixationRepetitionMode,
           includeFixation,
@@ -5240,8 +5272,8 @@ export default function CreatePlan() {
                     مقدار المراجعة اليومية
                   </label>
 
-                  {/* Selector for Juz vs Pages */}
-                  <div className="flex bg-gray-100 dark:bg-white/5 p-1 rounded-xl w-full max-w-xs gap-1 border border-gray-200 dark:border-white/5 shadow-sm">
+                  {/* Selector for Juz vs Quarter Hizb vs Pages */}
+                  <div className="flex bg-gray-100 dark:bg-white/5 p-1 rounded-xl w-full max-w-md gap-1 border border-gray-200 dark:border-white/5 shadow-sm">
                     <button
                       type="button"
                       onClick={() => setReviewAmountType("juz")}
@@ -5251,7 +5283,18 @@ export default function CreatePlan() {
                           : "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
                       }`}
                     >
-                      تحديد بعدد الأجزاء
+                      الأجزاء
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewAmountType("quarter_hizb")}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                        reviewAmountType === "quarter_hizb"
+                          ? "bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm"
+                          : "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
+                      }`}
+                    >
+                      ربع حزب
                     </button>
                     <button
                       type="button"
@@ -5262,7 +5305,7 @@ export default function CreatePlan() {
                           : "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
                       }`}
                     >
-                      تحديد بعدد الصفحات
+                      الصفحات
                     </button>
                   </div>
 
@@ -5286,6 +5329,64 @@ export default function CreatePlan() {
                             {n}
                           </button>
                         ))}
+                      </div>
+                    </div>
+                  ) : reviewAmountType === "quarter_hizb" ? (
+                    <div className="space-y-2.5">
+                      <span className="text-xs text-gray-400 dark:text-gray-500 block font-medium">
+                        اختر عدد أرباع الحزب اليومية للمراجعة:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {[1, 2, 3, 4].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setReviewQuarterHizbAmount(n)}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                              reviewQuarterHizbAmount === n
+                                ? "bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm"
+                                : "bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                            }`}
+                          >
+                            {n === 1 ? "ربع حزب (1)" : n === 2 ? "ربعان (نصف حزب)" : n === 4 ? "4 أرباع (حزب)" : `${n} أرباع`}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-3 bg-gray-50 dark:bg-white/5 p-2 rounded-2xl w-fit border border-gray-100 dark:border-white/5 shadow-inner">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReviewQuarterHizbAmount(Math.max(1, reviewQuarterHizbAmount - 1))
+                          }
+                          className="w-9 h-9 rounded-full bg-white dark:bg-[#2C2C2C] border border-gray-150 dark:border-none shadow flex items-center justify-center text-[#1A2E1A] dark:text-white active:scale-95 text-lg font-bold"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          max="40"
+                          value={reviewQuarterHizbAmount}
+                          onChange={(e) =>
+                            setReviewQuarterHizbAmount(
+                              Math.min(40, Math.max(1, parseInt(e.target.value) || 1)),
+                            )
+                          }
+                          onFocus={(e) => e.target.select()}
+                          className="text-lg font-bold text-[#1A2E1A] dark:text-white w-12 text-center bg-transparent border-none p-0 focus:ring-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReviewQuarterHizbAmount(Math.min(40, reviewQuarterHizbAmount + 1))
+                          }
+                          className="w-9 h-9 rounded-full bg-white dark:bg-[#2C2C2C] border border-gray-150 dark:border-none shadow flex items-center justify-center text-[#1A2E1A] dark:text-white active:scale-95 text-lg font-bold"
+                        >
+                          +
+                        </button>
+                        <span className="text-xs font-bold text-gray-500 dark:text-gray-400 px-1">
+                          ربع حزب يومياً (≈ {reviewQuarterHizbAmount * 2.5} صفحة)
+                        </span>
                       </div>
                     </div>
                   ) : (
@@ -5619,7 +5720,7 @@ export default function CreatePlan() {
                               مقدار المراجعة اليومية لهذا المسار:
                             </span>
 
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -5633,7 +5734,23 @@ export default function CreatePlan() {
                                     : "bg-gray-100 dark:bg-white/5 text-gray-400 hover:text-gray-600"
                                 }`}
                               >
-                                تحديد بعدد الأجزاء
+                                الأجزاء
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateTrack(track.id, {
+                                    reviewAmountType: "quarter_hizb",
+                                    reviewQuarterHizbAmount: track.reviewQuarterHizbAmount || 1,
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                                  track.reviewAmountType === "quarter_hizb"
+                                    ? "bg-gray-800 text-white dark:bg-[#D4AF37] dark:text-[#1A1A1A]"
+                                    : "bg-gray-100 dark:bg-white/5 text-gray-400 hover:text-gray-600"
+                                }`}
+                              >
+                                ربع حزب
                               </button>
                               <button
                                 type="button"
@@ -5648,7 +5765,7 @@ export default function CreatePlan() {
                                     : "bg-gray-100 dark:bg-white/5 text-gray-400 hover:text-gray-600"
                                 }`}
                               >
-                                تحديد بعدد الصفحات
+                                الصفحات
                               </button>
                             </div>
 
@@ -5674,6 +5791,30 @@ export default function CreatePlan() {
                                 ))}
                                 <span className="text-[11px] text-gray-400 dark:text-gray-500 mr-2">
                                   جزء يومياً
+                                </span>
+                              </div>
+                            ) : track.reviewAmountType === "quarter_hizb" ? (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {[1, 2, 3, 4].map((num) => (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() =>
+                                      updateTrack(track.id, {
+                                        reviewQuarterHizbAmount: num,
+                                      })
+                                    }
+                                    className={`px-2.5 h-8 rounded-lg text-xs font-bold transition-all ${
+                                      (track.reviewQuarterHizbAmount || 1) === num
+                                        ? "bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A]"
+                                        : "bg-gray-50 dark:bg-white/5 text-gray-500 hover:bg-gray-100"
+                                    }`}
+                                  >
+                                    {num}
+                                  </button>
+                                ))}
+                                <span className="text-[11px] text-gray-400 dark:text-gray-500 mr-1">
+                                  ربع حزب يومياً
                                 </span>
                               </div>
                             ) : (
@@ -5805,11 +5946,15 @@ export default function CreatePlan() {
                           { id: "quarter_hizb", label: "ربع حزب" },
                           { id: "two_pages", label: "صفحتين" },
                           { id: "page", label: "صفحة واحدة" },
+                          { id: "custom_pages", label: "تحديد عدد الصفحات يدوياً (مثلاً 3 أو أكثر)" },
                         ].map((option) => (
                           <button
                             key={option.id}
+                            type="button"
                             onClick={() => setFixationAmountType(option.id)}
                             className={`py-3 px-2 rounded-xl text-xs font-bold transition-all border-2 ${
+                              option.id === "custom_pages" ? "col-span-2 lg:col-span-3" : ""
+                            } ${
                               fixationAmountType === option.id
                                 ? "border-[#D4AF37] bg-[#D4AF37]/5 text-[#1A2E1A] dark:text-[#D4AF37]"
                                 : "border-transparent bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-gray-400"
@@ -5819,6 +5964,63 @@ export default function CreatePlan() {
                           </button>
                         ))}
                       </div>
+
+                      {fixationAmountType === "custom_pages" && (
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <div className="flex items-center gap-3 bg-gray-50 dark:bg-white/5 p-2 rounded-2xl w-fit border border-gray-100 dark:border-white/5 shadow-inner">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFixationCustomPages(Math.max(1, fixationCustomPages - 1))
+                              }
+                              className="w-10 h-10 rounded-full bg-white dark:bg-[#2C2C2C] border border-gray-150 dark:border-none shadow flex items-center justify-center text-[#1A2E1A] dark:text-white active:scale-95 text-lg font-bold"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min="1"
+                              max="604"
+                              value={fixationCustomPages}
+                              onChange={(e) =>
+                                setFixationCustomPages(
+                                  Math.min(604, Math.max(1, parseInt(e.target.value) || 1)),
+                                )
+                              }
+                              onFocus={(e) => e.target.select()}
+                              className="text-xl font-bold text-[#1A2E1A] dark:text-white w-14 text-center bg-transparent border-none p-0 focus:ring-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFixationCustomPages(Math.min(604, fixationCustomPages + 1))
+                              }
+                              className="w-10 h-10 rounded-full bg-white dark:bg-[#2C2C2C] border border-gray-150 dark:border-none shadow flex items-center justify-center text-[#1A2E1A] dark:text-white active:scale-95 text-lg font-bold"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[3, 4, 5, 6].map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                onClick={() => setFixationCustomPages(n)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                  fixationCustomPages === n
+                                    ? "bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A]"
+                                    : "bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                                }`}
+                              >
+                                {n} صفحات
+                              </button>
+                            ))}
+                          </div>
+                          <span className="text-xs font-bold text-gray-500 dark:text-gray-400">
+                            {fixationCustomPages === 1 ? "صفحة واحدة" : fixationCustomPages === 2 ? "صفحتان" : `${fixationCustomPages} صفحات`} يومياً للتثبيت العميق
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {/* نطاق المراجعة العميقة والتثبيت */}

@@ -1560,9 +1560,11 @@ export default function Settings() {
         activePlan.planType === "review"
           ? activePlan.reviewAmountType === "pages"
             ? `_بمقدار_${activePlan.reviewPageAmount}_صفحات_يوميا`
-            : activePlan.reviewJuzAmount
-              ? `_بمقدار_${activePlan.reviewJuzAmount}_أجزاء_يوميا`
-              : ""
+            : activePlan.reviewAmountType === "quarter_hizb"
+              ? `_بمقدار_${(activePlan.reviewQuarterHizbAmount || 1) === 1 ? "ربع_حزب" : `${activePlan.reviewQuarterHizbAmount}_أرباع_حزب`}_يوميا`
+              : activePlan.reviewJuzAmount
+                ? `_بمقدار_${activePlan.reviewJuzAmount}_أجزاء_يوميا`
+                : ""
           : activePlan.dailyAmount
             ? `_بمقدار_${dailyAmountMap[activePlan.dailyAmount] || ""}_يوميا`
             : "";

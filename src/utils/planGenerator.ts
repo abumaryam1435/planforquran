@@ -2022,6 +2022,97 @@ const generateReviewTaskForTrack = (
   let reviewTitle = "";
   let juzList: number[] = [];
 
+  if (reviewAmountType === 'quarter_hizb') {
+    const quartersPerDay = Math.max(1, Number(track.reviewQuarterHizbAmount) || 1);
+    let orderedQuarters: typeof QURAN_QUARTERS = [];
+
+    if (isSpecific) {
+      const minPage = reviewPages.length > 0 ? Math.min(...reviewPages) : 1;
+      orderedQuarters = QURAN_QUARTERS.filter(q => {
+        if (q.startPage < minPage) return false;
+        for (let p = q.startPage; p <= q.endPage; p++) {
+          if (reviewPages.includes(p)) return true;
+        }
+        return false;
+      });
+      if (track.selectedReviewJuzs && track.selectedReviewJuzs.length > 0) {
+        const allowedQ = getQuartersForJuzs(track.selectedReviewJuzs);
+        orderedQuarters = orderedQuarters.filter(q => allowedQ.includes(q.number));
+      }
+    } else {
+      const startJ = track.startJuz || 1;
+      const startQuarterOffset = (startJ - 1) * 8;
+      for (let i = 0; i < 240; i++) {
+        orderedQuarters.push(QURAN_QUARTERS[(startQuarterOffset + i) % 240]);
+      }
+    }
+
+    let reviewVerseRanges: VerseRange[] | undefined = undefined;
+    if (orderedQuarters.length > 0) {
+      const trackCycleDays = Math.max(1, Math.ceil(orderedQuarters.length / quartersPerDay));
+      const trackDay = ((daysElapsed % trackCycleDays) + trackCycleDays) % trackCycleDays;
+      const startQIdx = trackDay * quartersPerDay;
+      const endQIdx = Math.min(startQIdx + quartersPerDay, orderedQuarters.length);
+      const quartersToReview = orderedQuarters.slice(startQIdx, endQIdx);
+      const qNums = quartersToReview.map(q => q.number);
+      const rawRanges = getVerseRangesForQuarters(qNums);
+      const exactPages = getExactPagesForVerseRanges(rawRanges);
+
+      if (isSpecific && !(track.selectedReviewJuzs && track.selectedReviewJuzs.length > 0)) {
+        for (const p of exactPages) {
+          if (reviewPages.includes(p) && !reviewPagesToAssign.includes(p)) {
+            reviewPagesToAssign.push(p);
+          }
+        }
+        const clipped: VerseRange[] = [];
+        for (const p of reviewPagesToAssign) {
+          clipped.push(...intersectVerseRangesWithPage(p, rawRanges));
+        }
+        if (clipped.length > 0) {
+          reviewVerseRanges = mergeContiguousVerseRanges(clipped);
+        }
+      } else {
+        reviewPagesToAssign.push(...exactPages);
+        reviewVerseRanges = rawRanges;
+      }
+
+      const quarterNames = ["الأول", "الثاني", "الثالث", "الرابع"];
+      const firstQNum = quartersToReview[0].number;
+      const firstQName = quarterNames[(firstQNum - 1) % 4];
+      const firstHizbNum = Math.floor((firstQNum - 1) / 4) + 1;
+      const label = quartersToReview.length === 1
+        ? `الربع ${firstQName} من الحزب ${firstHizbNum}`
+        : quartersToReview.length === 2
+          ? `ربعَي حزب (من الربع ${firstQName} الحزب ${firstHizbNum})`
+          : `${quartersToReview.length} أرباع (من الربع ${firstQName} الحزب ${firstHizbNum})`;
+
+      if (reviewPagesToAssign.length > 0) {
+        const minPage = Math.min(...reviewPagesToAssign);
+        const maxPage = Math.max(...reviewPagesToAssign);
+        const pageStr = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage}-${maxPage}`;
+        const verseDesc = reviewVerseRanges && reviewVerseRanges.length > 0
+          ? formatVerseDescription(reviewVerseRanges)
+          : "";
+        reviewTitle = verseDesc ? `مراجعة ${label} (${pageStr} (${verseDesc}))` : `مراجعة ${label} (${pageStr})`;
+      } else {
+        reviewTitle = `مراجعة ${label}`;
+      }
+    } else {
+      reviewTitle = "مراجعة المحفوظ";
+    }
+
+    return {
+      id: trackIndex === 0 ? `rev-${format(targetDate, 'yyyyMMdd')}` : `rev-${format(targetDate, 'yyyyMMdd')}-${track.id || trackIndex}`,
+      title: reviewTitle,
+      type: TaskType.REVIEW,
+      completed: false,
+      targetCount: 1,
+      currentCount: 0,
+      pages: reviewPagesToAssign,
+      verseRanges: reviewVerseRanges,
+    };
+  }
+
   if (reviewAmountType === 'pages') {
     const allPagesToReview: number[] = [];
     if (isSpecific) {
@@ -2392,7 +2483,12 @@ export const getReviewPlanCycleDays = (plan: QuranPlan): number => {
         fixationCycleDays = Math.ceil(240 / quartersPerDay);
       }
     } else {
-      const pagesPerDay = type === 'two_pages' ? 2 : 1;
+      const pagesPerDay =
+        type === 'two_pages'
+          ? 2
+          : type === 'custom_pages'
+            ? Math.max(1, Number(plan.fixationCustomPages) || 3)
+            : 1;
       const totalPages = useSpecificFixationLogic ? baseFixationPages.length : 603;
       if (totalPages > 0) {
         fixationCycleDays = Math.ceil(totalPages / pagesPerDay);
@@ -2412,6 +2508,7 @@ export const getReviewPlanCycleDays = (plan: QuranPlan): number => {
         reviewPages: isSpecific ? reviewPages : undefined,
         reviewAmountType: plan.reviewAmountType || 'juz',
         reviewJuzAmount: plan.reviewJuzAmount,
+        reviewQuarterHizbAmount: plan.reviewQuarterHizbAmount,
         reviewPageAmount: plan.reviewPageAmount,
         startJuz: plan.startJuz,
       }];
@@ -2422,7 +2519,28 @@ export const getReviewPlanCycleDays = (plan: QuranPlan): number => {
     const trackPages = track.reviewPages || [];
     const reviewAmountType = track.reviewAmountType || 'juz';
 
-    if (reviewAmountType === 'pages') {
+    if (reviewAmountType === 'quarter_hizb') {
+      const amount = Math.max(1, Number(track.reviewQuarterHizbAmount) || 1);
+      let totalQuarters = 240;
+      if (trackSpecific) {
+        const minPage = trackPages.length > 0 ? Math.min(...trackPages) : 1;
+        let matchingQ = QURAN_QUARTERS.filter(q => {
+          if (q.startPage < minPage) return false;
+          for (let p = q.startPage; p <= q.endPage; p++) {
+            if (trackPages.includes(p)) return true;
+          }
+          return false;
+        });
+        if (track.selectedReviewJuzs && track.selectedReviewJuzs.length > 0) {
+          const allowedQ = getQuartersForJuzs(track.selectedReviewJuzs);
+          matchingQ = matchingQ.filter(q => allowedQ.includes(q.number));
+        }
+        totalQuarters = matchingQ.length;
+      }
+      if (totalQuarters > 0) {
+        maxTrackCycleDays = Math.max(maxTrackCycleDays, Math.ceil(totalQuarters / amount));
+      }
+    } else if (reviewAmountType === 'pages') {
       const totalPages = trackSpecific ? trackPages.length : 603;
       const amount = track.reviewPageAmount || 20;
       if (totalPages > 0) {
@@ -2474,6 +2592,10 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
       case 'quarter_hizb': return ''; // Prevent duplication with "الربع الأول/الثاني/الثالث/الرابع"
       case 'two_pages': return 'صفحتين';
       case 'page': return 'صفحة';
+      case 'custom_pages': {
+        const cnt = Math.max(1, Number(plan.fixationCustomPages) || 3);
+        return cnt === 1 ? 'صفحة' : cnt === 2 ? 'صفحتين' : `${cnt} صفحات`;
+      }
       default: return 'مقطع';
     }
   };
@@ -2628,6 +2750,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
       // For exact page amounts
       let pagesPerDay = 1;
       if (type === 'two_pages') pagesPerDay = 2;
+      else if (type === 'custom_pages') pagesPerDay = Math.max(1, Number(plan.fixationCustomPages) || 3);
       
       if (useSpecificFixationLogic) {
         let orderedBasePages = [...baseFixationPages];
@@ -2689,6 +2812,7 @@ const getReviewTasksForDate = (date: Date, plan: QuranPlan): Task[] => {
         reviewPages: isSpecific ? reviewPages : undefined,
         reviewAmountType: plan.reviewAmountType || 'juz',
         reviewJuzAmount: plan.reviewJuzAmount,
+        reviewQuarterHizbAmount: plan.reviewQuarterHizbAmount,
         reviewPageAmount: plan.reviewPageAmount,
         startJuz: plan.startJuz,
       }];
