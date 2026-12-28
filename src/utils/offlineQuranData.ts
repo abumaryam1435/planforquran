@@ -90,6 +90,7 @@ export async function getOfflineQuranData(): Promise<OfflineAyah[]> {
     } catch (err) {
       console.warn('Could not load offline Quran chunks:', err);
     }
+    loadPromise = null;
     return [];
   })();
 

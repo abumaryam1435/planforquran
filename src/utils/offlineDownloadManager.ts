@@ -80,6 +80,21 @@ export const isHadrReciter = (qariId: string): boolean =>
 
 export const TOTAL_MUSHAF_PAGES = 604;
 export const TOTAL_MUSHAF_AYAHS = 6236;
+export const TOTAL_MUSHAF_SURAHS = 114;
+
+export interface OfflineStorageStats {
+  cachedPages: number;
+  cachedAudios: number;
+  audioTotal: number;
+  audioUnit: 'ayah' | 'surah';
+  totalCachedAudios: number;
+  storageMB: number;
+  isPagesComplete: boolean;
+  isAudioComplete: boolean;
+  isFullyOfflineReady: boolean;
+  isPersistent: boolean;
+  selectedQari: string;
+}
 
 export interface DetailedDownloadProgress {
   isDownloading: boolean;
@@ -89,6 +104,9 @@ export interface DetailedDownloadProgress {
   totalPages: number;
   audioDownloaded: number;
   totalAudio: number;
+  audioUnit: 'ayah' | 'surah';
+  pagesFailed?: number;
+  audioFailed?: number;
   currentQari: string;
   currentQariName: string;
   statusMessage: string;
@@ -103,8 +121,77 @@ export type DownloadProgressSubscriber = (state: DetailedDownloadProgress) => vo
 
 const IMAGES_CACHE = 'quran-images-v1';
 const PAGES_CACHE = 'quran-pages-v1';
-const WORDS_CACHE = 'quran-words-v1';
+const WORDS_CACHE = 'quran-words-v2';
+const LEGACY_WORDS_CACHE = 'quran-words-v1';
 const AUDIO_CACHE = 'quran-audio-v1';
+
+const getCanonicalPageImageUrl = (pageNum: number) =>
+  `https://files.quran.app/hafs/madani/width_1260/page${pageNum.toString().padStart(3, '0')}.png`;
+
+const getLegacyPageImageUrl = (pageNum: number) =>
+  `https://android.quran.com/data/width_1260/page${pageNum.toString().padStart(3, '0')}.png`;
+
+export const getWordsApiUrl = (pageNum: number) =>
+  `https://api.quran.com/api/v4/verses/by_page/${pageNum}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+  retries = 1
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal });
+      if (res.status >= 500 && attempt < retries) {
+        await sleepWithAbort(400 * (attempt + 1), signal);
+        continue;
+      }
+      return res;
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) throw err;
+      lastError = err;
+      if (attempt < retries) {
+        await sleepWithAbort(400 * (attempt + 1), signal);
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage) {
+      if (typeof navigator.storage.persisted === 'function') {
+        const already = await navigator.storage.persisted();
+        if (already) return true;
+      }
+      if (typeof navigator.storage.persist === 'function') {
+        return await navigator.storage.persist();
+      }
+    }
+  } catch {}
+  return false;
+}
 
 let activeAbortController: AbortController | null = null;
 const subscribers = new Set<DownloadProgressSubscriber>();
@@ -117,6 +204,9 @@ let globalDownloadState: DetailedDownloadProgress = {
   totalPages: TOTAL_MUSHAF_PAGES,
   audioDownloaded: 0,
   totalAudio: TOTAL_MUSHAF_AYAHS,
+  audioUnit: 'ayah',
+  pagesFailed: 0,
+  audioFailed: 0,
   currentQari: 'Minshawy_Murattal_128kbps',
   currentQariName: 'الشيخ محمد صديق المنشاوي (مرتل)',
   statusMessage: 'جاهز لبدء التنزيل',
@@ -164,25 +254,29 @@ export function isConnectedToWifi(): boolean {
 }
 
 /**
- * Calculate accurate offline storage statistics
+ * Calculate accurate offline storage statistics (per-reciter for audio!)
  */
-export async function getOfflineStorageStats(): Promise<{
-  cachedPages: number;
-  cachedAudios: number;
-  storageMB: number;
-  isPagesComplete: boolean;
-  isAudioComplete: boolean;
-  isFullyOfflineReady: boolean;
-}> {
+export async function getOfflineStorageStats(qariId?: string): Promise<OfflineStorageStats> {
+  const activeQari = normalizeSavedQari(qariId || (typeof window !== 'undefined' ? getSafeLocalStorage().getItem('quran_qari') : undefined));
+  const reciterMeta = getReciterById(activeQari);
+  const isHadr = reciterMeta?.source === 'goldenquran_timing' && Boolean(reciterMeta.goldenQuranId);
+  const audioTotal = isHadr ? TOTAL_MUSHAF_SURAHS : TOTAL_MUSHAF_AYAHS;
+  const audioUnit: 'ayah' | 'surah' = isHadr ? 'surah' : 'ayah';
+
   const safeCaches = getSafeCaches();
   if (!safeCaches) {
     return {
       cachedPages: 0,
       cachedAudios: 0,
+      audioTotal,
+      audioUnit,
+      totalCachedAudios: 0,
       storageMB: 0,
       isPagesComplete: false,
       isAudioComplete: false,
-      isFullyOfflineReady: false
+      isFullyOfflineReady: false,
+      isPersistent: false,
+      selectedQari: activeQari
     };
   }
 
@@ -204,50 +298,83 @@ export async function getOfflineStorageStats(): Promise<{
 
     const audioCache = await safeCaches.open(AUDIO_CACHE);
     const audioKeys = await audioCache.keys();
-    
-    const uniqueAyahs = new Set<string>();
+
+    const reciterMatches = new Set<string>();
+    const escapedQari = activeQari.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const murattalRegex = new RegExp(`/${escapedQari}/(\\d{6})\\.mp3`);
+    const hadrRegex = isHadr && reciterMeta?.goldenQuranId
+      ? new RegExp(`/${reciterMeta.goldenQuranId}-(\\d+)\\.mp3`)
+      : null;
+
     for (const req of audioKeys) {
-      const match = req.url.match(/\/(\d{6})\.mp3/);
-      if (match && match[1]) {
-        uniqueAyahs.add(match[1]);
+      if (isHadr && hadrRegex) {
+        const m = req.url.match(hadrRegex);
+        if (m && m[1]) {
+          const surahNum = parseInt(m[1], 10);
+          if (surahNum >= 1 && surahNum <= TOTAL_MUSHAF_SURAHS) {
+            reciterMatches.add(String(surahNum));
+          }
+        }
+      } else {
+        const m = req.url.match(murattalRegex);
+        if (m && m[1]) {
+          reciterMatches.add(m[1]);
+        }
       }
     }
 
     let approxMB = 0;
-    if (navigator.storage && navigator.storage.estimate) {
-      const est = await navigator.storage.estimate();
-      if (est.usage) {
-        approxMB = Math.round((est.usage / (1024 * 1024)) * 10) / 10;
+    let isPersistent = false;
+    if (typeof navigator !== 'undefined' && navigator.storage) {
+      try {
+        if (typeof navigator.storage.persisted === 'function') {
+          isPersistent = await navigator.storage.persisted();
+        }
+      } catch {}
+      if (typeof navigator.storage.estimate === 'function') {
+        const est = await navigator.storage.estimate();
+        if (est.usage) {
+          approxMB = Math.round((est.usage / (1024 * 1024)) * 10) / 10;
+        }
       }
     }
     if (approxMB === 0) {
-      // Approximate fallback: ~140KB per page, ~75KB per ayah audio
       approxMB = Math.round(((uniquePages.size * 0.14) + (audioKeys.length * 0.075)) * 10) / 10;
     }
 
     const cachedPages = uniquePages.size;
-    const cachedAudios = audioKeys.length;
+    const cachedAudios = reciterMatches.size;
     const isPagesComplete = cachedPages >= TOTAL_MUSHAF_PAGES;
-    const isAudioComplete = cachedAudios >= TOTAL_MUSHAF_AYAHS;
+    const isAudioComplete = cachedAudios >= audioTotal;
     const isFullyOfflineReady = isPagesComplete && isAudioComplete;
 
     return {
       cachedPages,
       cachedAudios,
+      audioTotal,
+      audioUnit,
+      totalCachedAudios: audioKeys.length,
       storageMB: approxMB,
       isPagesComplete,
       isAudioComplete,
-      isFullyOfflineReady
+      isFullyOfflineReady,
+      isPersistent,
+      selectedQari: activeQari
     };
   } catch (err) {
     console.warn('Error fetching offline stats:', err);
     return {
       cachedPages: 0,
       cachedAudios: 0,
+      audioTotal,
+      audioUnit,
+      totalCachedAudios: 0,
       storageMB: 0,
       isPagesComplete: false,
       isAudioComplete: false,
-      isFullyOfflineReady: false
+      isFullyOfflineReady: false,
+      isPersistent: false,
+      selectedQari: activeQari
     };
   }
 }
@@ -263,11 +390,15 @@ export async function clearAllOfflineStorage(): Promise<void> {
     await safeCaches.delete(IMAGES_CACHE);
     await safeCaches.delete(PAGES_CACHE);
     await safeCaches.delete(WORDS_CACHE);
+    await safeCaches.delete(LEGACY_WORDS_CACHE);
     await safeCaches.delete(AUDIO_CACHE);
     emitUpdate({
       pagesDownloaded: 0,
       audioDownloaded: 0,
+      pagesFailed: 0,
+      audioFailed: 0,
       percentTotal: 0,
+      error: undefined,
       statusMessage: 'تم مسح جميع البيانات بدون إنترنت وتفريغ الذاكرة'
     });
   } catch (err) {
@@ -358,19 +489,33 @@ export async function startDetailedDownload(options: {
   activeAbortController = new AbortController();
   const signal = activeAbortController.signal;
 
+  const isHadr = qariMeta.source === 'goldenquran_timing' && Boolean(qariMeta.goldenQuranId);
+
   emitUpdate({
     isDownloading: true,
     isPaused: false,
     mode: options.mode,
     currentQari: qari,
     currentQariName: qariMeta.name,
+    audioUnit: isHadr ? 'surah' : 'ayah',
+    totalAudio: isHadr ? TOTAL_MUSHAF_SURAHS : TOTAL_MUSHAF_AYAHS,
+    pagesFailed: 0,
+    audioFailed: 0,
     wifiOnly,
     error: undefined,
     statusMessage: 'جاري فحص المحتوى المحفوظ مسبقاً...'
   });
 
+  // Ask browser for persistent storage so caches are not silently evicted under pressure
+  await requestPersistentStorage();
+
   const startTime = Date.now();
   let totalProcessedItems = 0;
+  let pagesFailed = 0;
+  let audioFailed = 0;
+  let finalPagesCount = 0;
+  let finalAudioCount = 0;
+  let finalAudioTotal = isHadr ? TOTAL_MUSHAF_SURAHS : TOTAL_MUSHAF_AYAHS;
 
   try {
     const imgCache = await safeCaches.open(IMAGES_CACHE);
@@ -389,16 +534,24 @@ export async function startDetailedDownload(options: {
         pagesQueue.push(p);
       }
 
-      // Check which pages are already cached
+      // Check which pages are already cached (also ensures words cache v2 exists)
       let pagesCount = 0;
       const pagesToFetch: number[] = [];
 
       for (const p of pagesQueue) {
-        const pagePad = p.toString().padStart(3, '0');
-        const imgUrl = `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`;
-        const legacyUrl = `https://android.quran.com/data/width_1260/page${pagePad}.png`;
-        const hasImg = (await imgCache.match(imgUrl)) || (await imgCache.match(legacyUrl));
-        if (hasImg) {
+        const imgUrl = getCanonicalPageImageUrl(p);
+        const legacyUrl = getLegacyPageImageUrl(p);
+        const wordsUrl = getWordsApiUrl(p);
+
+        const cachedImg = (await imgCache.match(imgUrl)) || (await imgCache.match(legacyUrl));
+        const hasValidImg = Boolean(cachedImg && (cachedImg.ok || cachedImg.type === 'opaque'));
+        if (cachedImg && !hasValidImg) {
+          await imgCache.delete(imgUrl).catch(() => {});
+          await imgCache.delete(legacyUrl).catch(() => {});
+        }
+        const hasWords = Boolean(await wordsCache.match(wordsUrl));
+
+        if (hasValidImg && hasWords) {
           pagesCount++;
         } else {
           pagesToFetch.push(p);
@@ -413,7 +566,6 @@ export async function startDetailedDownload(options: {
           : `جاري تنزيل الصفحات المتبقية (${pagesToFetch.length} صفحة)...`
       });
 
-      // Concurrent downloader worker pool (5 workers)
       const CONCURRENCY = 5;
       let currentIndex = 0;
 
@@ -429,21 +581,43 @@ export async function startDetailedDownload(options: {
           const pagePad = pageNum.toString().padStart(3, '0');
 
           // 1. Download Page Image
-          const primaryUrl = `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`;
-          const secondaryUrl = `https://android.quran.com/data/width_1260/page${pagePad}.png`;
-          const tertiaryUrl = `https://android.quran.com/data/width_1024/page${pagePad}.png`;
+          // files.quran.app (BunnyCDN) does not send Access-Control-Allow-Origin headers,
+          // so use mode: 'no-cors' + referrerPolicy: 'no-referrer' to store the full PNG bytes
+          // in CacheStorage for the Service Worker to serve seamlessly offline.
+          const primaryUrl = getCanonicalPageImageUrl(pageNum);
+          const legacyUrl = getLegacyPageImageUrl(pageNum);
+          const fallbackWidthUrl = `https://files.quran.app/hafs/madani/width_1024/page${pagePad}.png`;
 
-          try {
-            let res = await fetch(primaryUrl, { signal });
-            if (!res.ok) res = await fetch(secondaryUrl, { signal });
-            if (!res.ok) res = await fetch(tertiaryUrl, { signal });
-
-            if (res.ok) {
-              await imgCache.put(primaryUrl, res.clone());
-              await imgCache.put(secondaryUrl, res);
+          let imageOk = Boolean((await imgCache.match(primaryUrl)) || (await imgCache.match(legacyUrl)));
+          if (!imageOk) {
+            try {
+              const res = await fetchWithRetry(
+                primaryUrl,
+                { mode: 'no-cors', referrerPolicy: 'no-referrer' },
+                signal,
+                1
+              );
+              if (res && (res.ok || res.type === 'opaque')) {
+                await imgCache.put(primaryUrl, res);
+                imageOk = true;
+              }
+            } catch (e: any) {
+              if (e?.name === 'AbortError') throw e;
+              try {
+                const resFallback = await fetchWithRetry(
+                  fallbackWidthUrl,
+                  { mode: 'no-cors', referrerPolicy: 'no-referrer' },
+                  signal,
+                  0
+                );
+                if (resFallback && (resFallback.ok || resFallback.type === 'opaque')) {
+                  await imgCache.put(fallbackWidthUrl, resFallback);
+                  imageOk = true;
+                }
+              } catch (e2: any) {
+                if (e2?.name === 'AbortError') throw e2;
+              }
             }
-          } catch (e: any) {
-            if (e.name === 'AbortError') throw e;
           }
 
           // 2. Download Page JSON Metadata
@@ -451,30 +625,34 @@ export async function startDetailedDownload(options: {
           try {
             const hasJson = await pageCache.match(pageApiUrl);
             if (!hasJson) {
-              const resJson = await fetch(pageApiUrl, { signal });
+              const resJson = await fetchWithRetry(pageApiUrl, {}, signal, 1);
               if (resJson.ok) {
                 await pageCache.put(pageApiUrl, resJson);
               }
             }
           } catch (e: any) {
-            if (e.name === 'AbortError') throw e;
+            if (e?.name === 'AbortError') throw e;
           }
 
-          // 3. Download Words Coordinates JSON
-          const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${pageNum}?words=true&word_fields=text_uthmani,line_number&per_page=50`;
+          // 3. Download Words Coordinates JSON (unified v2 cache & query URL)
+          const wordsUrl = getWordsApiUrl(pageNum);
           try {
             const hasWords = await wordsCache.match(wordsUrl);
             if (!hasWords) {
-              const resWords = await fetch(wordsUrl, { signal });
+              const resWords = await fetchWithRetry(wordsUrl, {}, signal, 1);
               if (resWords.ok) {
                 await wordsCache.put(wordsUrl, resWords);
               }
             }
           } catch (e: any) {
-            if (e.name === 'AbortError') throw e;
+            if (e?.name === 'AbortError') throw e;
           }
 
-          pagesCount++;
+          if (imageOk) {
+            pagesCount++;
+          } else {
+            pagesFailed++;
+          }
           totalProcessedItems++;
 
           const elapsedSec = Math.max(1, (Date.now() - startTime) / 1000);
@@ -485,10 +663,11 @@ export async function startDetailedDownload(options: {
 
           emitUpdate({
             pagesDownloaded: pagesCount,
-            percentTotal: Math.round((pagesCount / TOTAL_MUSHAF_PAGES) * 100),
+            pagesFailed,
+            percentTotal: Math.round(((pagesCount + pagesFailed) / TOTAL_MUSHAF_PAGES) * 100),
             downloadSpeed: `${speed} صفحة/ثانية`,
             estimatedTimeRemaining: estMin > 1 ? `متبقي حوالي ${estMin} دقيقة` : `متبقي حوالي دقيقة واحدة`,
-            statusMessage: `جاري تنزيل صفحة ${pageNum} من 604...`
+            statusMessage: `جاري تنزيل صفحة ${pageNum} من ${TOTAL_MUSHAF_PAGES}...`
           });
         }
       };
@@ -496,10 +675,14 @@ export async function startDetailedDownload(options: {
       const workers = Array.from({ length: CONCURRENCY }, () => downloadPageWorker());
       await Promise.all(workers);
 
+      finalPagesCount = pagesCount;
       emitUpdate({
-        pagesDownloaded: TOTAL_MUSHAF_PAGES,
-        percentTotal: 100,
-        statusMessage: 'تم تنزيل وحفظ صفحات المصحف كاملاً (604 صفحة) بنجاح!'
+        pagesDownloaded: pagesCount,
+        pagesFailed,
+        percentTotal: Math.round((pagesCount / TOTAL_MUSHAF_PAGES) * 100),
+        statusMessage: pagesFailed === 0
+          ? 'تم تنزيل وحفظ صفحات المصحف كاملاً (604 صفحة) بنجاح!'
+          : `تم تنزيل ${pagesCount} من ${TOTAL_MUSHAF_PAGES} صفحة، وتعذر تنزيل ${pagesFailed} صفحة.`
       });
     }
 
@@ -511,9 +694,9 @@ export async function startDetailedDownload(options: {
         statusMessage: `جاري حصر المقاطع الصوتية لتلاوة ${qariMeta.name}...`
       });
 
-      if (qariMeta.source === 'goldenquran_timing' && qariMeta.goldenQuranId) {
-        // Surah-based official Hadr audio (114 surahs) + bundled timing JSON
-        const totalSurahs = SURAH_METADATAList.length;
+      if (isHadr && qariMeta.goldenQuranId) {
+        const totalSurahs = TOTAL_MUSHAF_SURAHS;
+        finalAudioTotal = totalSurahs;
         const surahsToFetch: number[] = [];
         let cachedSurahs = 0;
 
@@ -525,18 +708,18 @@ export async function startDetailedDownload(options: {
         for (let s = 1; s <= totalSurahs; s++) {
           const surahAudioUrl = getGoldenQuranSurahAudioUrl(qariMeta.goldenQuranId, s);
           const hasAudio = await audioCache.match(surahAudioUrl);
-          if (hasAudio) {
+          if (hasAudio && (hasAudio.ok || hasAudio.type === 'opaque')) {
             cachedSurahs++;
           } else {
+            if (hasAudio) await audioCache.delete(surahAudioUrl).catch(() => {});
             surahsToFetch.push(s);
           }
         }
 
-        const calcProportionalAyahs = (doneSurahs: number) =>
-          Math.min(TOTAL_MUSHAF_AYAHS, Math.round((doneSurahs / totalSurahs) * TOTAL_MUSHAF_AYAHS));
-
         emitUpdate({
-          audioDownloaded: calcProportionalAyahs(cachedSurahs),
+          audioDownloaded: cachedSurahs,
+          totalAudio: totalSurahs,
+          audioUnit: 'surah',
           percentTotal: Math.round((cachedSurahs / totalSurahs) * 100),
           statusMessage: surahsToFetch.length === 0
             ? `التلاوة كاملة بصوت ${qariMeta.name} منزلة مسبقاً (114 سورة)`
@@ -546,6 +729,7 @@ export async function startDetailedDownload(options: {
         const SURAH_CONCURRENCY = 3;
         let surahIdx = 0;
         let doneSurahs = cachedSurahs;
+        let surahsFailed = 0;
 
         const downloadSurahWorker = async () => {
           while (surahIdx < surahsToFetch.length) {
@@ -556,23 +740,58 @@ export async function startDetailedDownload(options: {
 
             const surahNum = surahsToFetch[surahIdx++];
             const surahAudioUrl = getGoldenQuranSurahAudioUrl(qariMeta.goldenQuranId!, surahNum);
+            let surahOk = false;
 
             try {
-              if (!(await audioCache.match(surahAudioUrl))) {
-                const aRes = await fetch(surahAudioUrl, {
-                  mode: 'no-cors',
-                  referrerPolicy: 'no-referrer',
-                  signal,
-                });
-                if (aRes.ok || aRes.type === 'opaque') {
-                  await audioCache.put(surahAudioUrl, aRes);
+              const existing = await audioCache.match(surahAudioUrl);
+              if (existing && (existing.ok || existing.type === 'opaque')) {
+                surahOk = true;
+              } else {
+                // First try standard CORS fetch so we get a verifiable non-opaque 200 response
+                let corsThrewNetworkError = false;
+                try {
+                  const corsRes = await fetchWithRetry(
+                    surahAudioUrl,
+                    { referrerPolicy: 'no-referrer' },
+                    signal,
+                    1
+                  );
+                  if (corsRes.ok) {
+                    const cl = corsRes.headers.get('content-length');
+                    if (!cl || parseInt(cl, 10) >= 1024) {
+                      await audioCache.put(surahAudioUrl, corsRes);
+                      surahOk = true;
+                    }
+                  }
+                  // If server explicitly returned 403/404, do NOT blindly store an opaque error!
+                } catch (corsErr: any) {
+                  if (corsErr?.name === 'AbortError') throw corsErr;
+                  corsThrewNetworkError = true;
+                }
+
+                // Fallback to no-cors ONLY when CORS itself blocked reading a reachable response
+                if (!surahOk && corsThrewNetworkError && navigator.onLine) {
+                  const opaqueRes = await fetchWithRetry(
+                    surahAudioUrl,
+                    { mode: 'no-cors', referrerPolicy: 'no-referrer' },
+                    signal,
+                    0
+                  );
+                  if (opaqueRes && opaqueRes.type === 'opaque') {
+                    await audioCache.put(surahAudioUrl, opaqueRes);
+                    surahOk = true;
+                  }
                 }
               }
             } catch (e: any) {
-              if (e.name === 'AbortError') throw e;
+              if (e?.name === 'AbortError') throw e;
             }
 
-            doneSurahs++;
+            if (surahOk) {
+              doneSurahs++;
+            } else {
+              surahsFailed++;
+            }
             totalProcessedItems++;
 
             const elapsedSec = Math.max(1, (Date.now() - startTime) / 1000);
@@ -582,8 +801,11 @@ export async function startDetailedDownload(options: {
             const estMin = Math.ceil(estSec / 60);
 
             emitUpdate({
-              audioDownloaded: calcProportionalAyahs(doneSurahs),
-              percentTotal: Math.round((doneSurahs / totalSurahs) * 100),
+              audioDownloaded: doneSurahs,
+              totalAudio: totalSurahs,
+              audioUnit: 'surah',
+              audioFailed: surahsFailed,
+              percentTotal: Math.round(((doneSurahs + surahsFailed) / totalSurahs) * 100),
               downloadSpeed: `${speed} سورة/ثانية`,
               estimatedTimeRemaining: estMin > 1 ? `متبقي حوالي ${estMin} دقيقة` : `متبقي أقل من دقيقة`,
               statusMessage: `تنزيل صوتي: سورة ${SURAH_METADATAList[surahNum - 1]?.name || surahNum} (${doneSurahs}/${totalSurahs})...`
@@ -594,10 +816,18 @@ export async function startDetailedDownload(options: {
         const surahWorkers = Array.from({ length: SURAH_CONCURRENCY }, () => downloadSurahWorker());
         await Promise.all(surahWorkers);
 
+        audioFailed = surahsFailed;
+        finalAudioCount = doneSurahs;
+
         emitUpdate({
-          audioDownloaded: TOTAL_MUSHAF_AYAHS,
-          percentTotal: 100,
-          statusMessage: `تم تنزيل جميع السور (114 سورة) بصوت ${qariMeta.name} بنجاح!`
+          audioDownloaded: doneSurahs,
+          totalAudio: totalSurahs,
+          audioUnit: 'surah',
+          audioFailed: surahsFailed,
+          percentTotal: Math.round((doneSurahs / totalSurahs) * 100),
+          statusMessage: surahsFailed === 0
+            ? `تم تنزيل جميع السور (114 سورة) بصوت ${qariMeta.name} بنجاح!`
+            : `تم تنزيل ${doneSurahs} من ${totalSurahs} سورة، وتعذر تنزيل ${surahsFailed} سورة.`
         });
       } else {
         // Build list of all 6,236 ayahs from SURAH_METADATAList
@@ -615,29 +845,35 @@ export async function startDetailedDownload(options: {
           }
         });
 
-        // Check how many are already cached
         let audioCount = 0;
+        let ayahsFailed = 0;
         const audioToFetch: typeof allAyahsList = [];
 
         for (const item of allAyahsList) {
           const audioUrl = `https://everyayah.com/data/${qari}/${item.code}.mp3`;
           const hasAudio = await audioCache.match(audioUrl);
-          if (hasAudio) {
+          if (hasAudio && hasAudio.ok && hasAudio.type !== 'opaque') {
             audioCount++;
           } else {
+            if (hasAudio && !hasAudio.ok) {
+              await audioCache.delete(audioUrl).catch(() => {});
+            }
             audioToFetch.push(item);
           }
         }
 
+        finalAudioTotal = TOTAL_MUSHAF_AYAHS;
+
         emitUpdate({
           audioDownloaded: audioCount,
+          totalAudio: TOTAL_MUSHAF_AYAHS,
+          audioUnit: 'ayah',
           percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
           statusMessage: audioToFetch.length === 0
             ? `التلاوة كاملة بصوت ${qariMeta.name} منزلة مسبقاً (6,236 آية)`
             : `جاري تنزيل تلاوة ${qariMeta.name}: متبقي ${audioToFetch.length} آية...`
         });
 
-        // Concurrent Audio Downloader Worker Pool (6 workers)
         const AUDIO_CONCURRENCY = 6;
         let audioIndex = 0;
 
@@ -651,17 +887,26 @@ export async function startDetailedDownload(options: {
 
             const item = audioToFetch[audioIndex++];
             const audioUrl = `https://everyayah.com/data/${qari}/${item.code}.mp3`;
+            let ayahOk = false;
 
             try {
-              const res = await fetch(audioUrl, { signal });
+              const res = await fetchWithRetry(audioUrl, {}, signal, 1);
               if (res.ok) {
-                await audioCache.put(audioUrl, res);
+                const cl = res.headers.get('content-length');
+                if (!cl || parseInt(cl, 10) >= 1024) {
+                  await audioCache.put(audioUrl, res);
+                  ayahOk = true;
+                }
               }
             } catch (e: any) {
-              if (e.name === 'AbortError') throw e;
+              if (e?.name === 'AbortError') throw e;
             }
 
-            audioCount++;
+            if (ayahOk) {
+              audioCount++;
+            } else {
+              ayahsFailed++;
+            }
             totalProcessedItems++;
 
             const elapsedSec = Math.max(1, (Date.now() - startTime) / 1000);
@@ -672,7 +917,10 @@ export async function startDetailedDownload(options: {
 
             emitUpdate({
               audioDownloaded: audioCount,
-              percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
+              totalAudio: TOTAL_MUSHAF_AYAHS,
+              audioUnit: 'ayah',
+              audioFailed: ayahsFailed,
+              percentTotal: Math.round(((audioCount + ayahsFailed) / TOTAL_MUSHAF_AYAHS) * 100),
               downloadSpeed: `${speed} ملف/ثانية`,
               estimatedTimeRemaining: estMin > 1 ? `متبقي حوالي ${estMin} دقيقة` : `متبقي أقل من دقيقة`,
               statusMessage: `تنزيل صوتي: سورة ${SURAH_METADATAList[item.surah - 1]?.name || item.surah} آية ${item.ayah} (${audioCount}/${TOTAL_MUSHAF_AYAHS})...`
@@ -683,19 +931,47 @@ export async function startDetailedDownload(options: {
         const audioWorkers = Array.from({ length: AUDIO_CONCURRENCY }, () => downloadAudioWorker());
         await Promise.all(audioWorkers);
 
+        audioFailed = ayahsFailed;
+        finalAudioCount = audioCount;
+
         emitUpdate({
-          audioDownloaded: TOTAL_MUSHAF_AYAHS,
-          percentTotal: 100,
-          statusMessage: `تم تنزيل جميع المقاطع الصوتية (6,236 آية) بصوت ${qariMeta.name} بنجاح!`
+          audioDownloaded: audioCount,
+          totalAudio: TOTAL_MUSHAF_AYAHS,
+          audioUnit: 'ayah',
+          audioFailed: ayahsFailed,
+          percentTotal: Math.round((audioCount / TOTAL_MUSHAF_AYAHS) * 100),
+          statusMessage: ayahsFailed === 0
+            ? `تم تنزيل جميع المقاطع الصوتية (6,236 آية) بصوت ${qariMeta.name} بنجاح!`
+            : `تم تنزيل ${audioCount} من ${TOTAL_MUSHAF_AYAHS} آية، وتعذر تنزيل ${ayahsFailed} آية.`
         });
       }
     }
 
-    emitUpdate({
-      isDownloading: false,
-      isPaused: false,
-      statusMessage: 'اكتمل التنزيل بنجاح! التطبيق جاهز تماماً للاستخدام محلياً بدون إنترنت 🎉'
-    });
+    if (pagesFailed > 0 || audioFailed > 0) {
+      const parts: string[] = [];
+      if (pagesFailed > 0) parts.push(`${pagesFailed} صفحة (${finalPagesCount}/${TOTAL_MUSHAF_PAGES})`);
+      if (audioFailed > 0) {
+        parts.push(
+          isHadr
+            ? `${audioFailed} سورة (${finalAudioCount}/${finalAudioTotal})`
+            : `${audioFailed} آية (${finalAudioCount}/${finalAudioTotal})`
+        );
+      }
+      const warning = `تعذر تنزيل ${parts.join(' و ')}. تحقق من الاتصال واضغط زر التنزيل مرة أخرى لاستكمال النواقص.`;
+      emitUpdate({
+        isDownloading: false,
+        isPaused: false,
+        error: warning,
+        statusMessage: 'اكتمل التنزيل مع وجود بعض الملفات الناقصة'
+      });
+    } else {
+      emitUpdate({
+        isDownloading: false,
+        isPaused: false,
+        error: undefined,
+        statusMessage: 'اكتمل التنزيل بنجاح! التطبيق جاهز تماماً للاستخدام محلياً بدون إنترنت'
+      });
+    }
 
   } catch (err: any) {
     if (err.name === 'AbortError') {

@@ -18,7 +18,8 @@ import {
   Copy,
   Check,
   Plus,
-  Minus
+  Minus,
+  WifiOff
 } from 'lucide-react';
 import {
   VerseRange,
@@ -110,13 +111,9 @@ export const getPageImageUrl = (page: number | undefined, fallbackStep: number =
   } else if (fallbackStep === 1) {
     return `https://android.quran.com/data/width_1260/page${pagePad}.png`;
   } else if (fallbackStep === 2) {
-    return `https://android.quran.com/data/width_1024/page${pagePad}.png`;
-  } else if (fallbackStep === 3) {
-    return `https://everyayah.com/data/quranpages_png/${pagePad}.png`;
-  } else if (fallbackStep === 4) {
-    return `https://static.quran.com/images/pages/page${pagePad}.png`;
-  } else {
     return `https://files.quran.app/hafs/madani/width_1024/page${pagePad}.png`;
+  } else {
+    return `https://android.quran.com/data/width_1024/page${pagePad}.png`;
   }
 };
 
@@ -163,14 +160,36 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
   onClick
 }) => {
   const [fallbackStep, setFallbackStep] = useState(0);
-  const [imgSrc, setImgSrc] = useState<string>(() => getPageImageUrl(pageNumber, 0));
+  const [imgSrc, setImgSrc] = useState<string>('');
+  const [imgLoadFailedOffline, setImgLoadFailedOffline] = useState(false);
+  const activeBlobUrlRef = useRef<string | null>(null);
+  const failedOpaqueUrlsRef = useRef<Set<string>>(new Set());
+
+  const revokeActiveBlob = () => {
+    if (activeBlobUrlRef.current) {
+      try { URL.revokeObjectURL(activeBlobUrlRef.current); } catch {}
+      activeBlobUrlRef.current = null;
+    }
+  };
+
+  // Reset per-page retry state whenever pageNumber changes
+  useEffect(() => {
+    setFallbackStep(0);
+    setImgLoadFailedOffline(false);
+    setImgSrc('');
+    failedOpaqueUrlsRef.current.clear();
+    return () => {
+      revokeActiveBlob();
+    };
+  }, [pageNumber]);
 
   useEffect(() => {
     let active = true;
-    let blobUrl: string | null = null;
 
     const resolveImage = async () => {
       const safeCaches = getSafeCaches();
+      let opaqueHitUrl: string | null = null;
+
       if (safeCaches) {
         try {
           const cache = await safeCaches.open('quran-images-v1');
@@ -178,21 +197,25 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
           const candidates = [
             `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`,
             `https://android.quran.com/data/width_1260/page${pagePad}.png`,
-            `https://android.quran.com/data/width_1024/page${pagePad}.png`,
-            `https://everyayah.com/data/quranpages_png/${pagePad}.png`,
-            `https://static.quran.com/images/pages/page${pagePad}.png`,
-            `https://files.quran.app/hafs/madani/width_1024/page${pagePad}.png`
+            `https://files.quran.app/hafs/madani/width_1024/page${pagePad}.png`,
+            `https://android.quran.com/data/width_1024/page${pagePad}.png`
           ];
 
           for (const cand of candidates) {
             const cachedRes = await cache.match(cand);
-            if (cachedRes) {
+            if (!cachedRes) continue;
+            if (cachedRes.type !== 'opaque' && cachedRes.ok) {
               const blob = await cachedRes.blob();
               if (blob && blob.size > 0 && active) {
-                blobUrl = URL.createObjectURL(blob);
+                revokeActiveBlob();
+                const blobUrl = URL.createObjectURL(blob);
+                activeBlobUrlRef.current = blobUrl;
+                setImgLoadFailedOffline(false);
                 setImgSrc(blobUrl);
                 return;
               }
+            } else if (cachedRes.type === 'opaque' && !failedOpaqueUrlsRef.current.has(cand)) {
+              if (!opaqueHitUrl) opaqueHitUrl = cand;
             }
           }
         } catch (e) {
@@ -200,20 +223,36 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
         }
       }
 
-      if (active) {
-        const directUrl = getPageImageUrl(pageNumber, fallbackStep);
-        setImgSrc(directUrl);
+      if (!active) return;
 
-        if (navigator.onLine && safeCaches && directUrl) {
-          fetch(directUrl)
-            .then(async res => {
-              if (res.ok) {
-                const cache = await safeCaches.open('quran-images-v1');
-                await cache.put(directUrl, res.clone());
-              }
-            })
-            .catch(() => {});
-        }
+      // Serve opaque cached image URL so the Service Worker responds offline immediately
+      if (opaqueHitUrl) {
+        setImgLoadFailedOffline(false);
+        setImgSrc(opaqueHitUrl);
+        return;
+      }
+
+      if (!navigator.onLine) {
+        setImgLoadFailedOffline(true);
+        setImgSrc('');
+        return;
+      }
+
+      const directUrl = getPageImageUrl(pageNumber, fallbackStep);
+      setImgLoadFailedOffline(false);
+      setImgSrc(directUrl);
+
+      // Warm cache via no-cors so viewed pages stay available offline even if SW wasn't active yet
+      if (safeCaches && directUrl) {
+        safeCaches.open('quran-images-v1').then(async (cache) => {
+          const exists = await cache.match(directUrl);
+          if (!exists) {
+            const res = await fetch(directUrl, { mode: 'no-cors', referrerPolicy: 'no-referrer' });
+            if (res && (res.ok || res.type === 'opaque')) {
+              await cache.put(directUrl, res);
+            }
+          }
+        }).catch(() => {});
       }
     };
 
@@ -221,13 +260,22 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
 
     return () => {
       active = false;
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
   }, [pageNumber, fallbackStep]);
 
   const handleImageError = () => {
-    if (fallbackStep < 5) {
+    if (imgSrc && !imgSrc.startsWith('blob:')) {
+      failedOpaqueUrlsRef.current.add(imgSrc);
+    }
+    if (!navigator.onLine) {
+      setImgLoadFailedOffline(true);
+      setImgSrc('');
+      return;
+    }
+    if (fallbackStep < 3) {
       setFallbackStep(prev => prev + 1);
+    } else {
+      setImgLoadFailedOffline(true);
     }
   };
 
@@ -301,6 +349,16 @@ const QuranPageCard: React.FC<QuranPageCardProps> = ({
           loading="eager"
           referrerPolicy="no-referrer"
         />
+      ) : imgLoadFailedOffline ? (
+        <div className="flex flex-col items-center justify-center gap-3 p-6 text-center text-gray-500 dark:text-gray-400 font-rtl">
+          <WifiOff className="w-8 h-8 text-amber-600/70 dark:text-amber-400/70" />
+          <p className="text-sm font-bold text-gray-700 dark:text-gray-200">
+            الصفحة {pageNumber} غير متاحة بدون إنترنت
+          </p>
+          <p className="text-xs leading-relaxed max-w-[240px]">
+            يرجى الاتصال بالإنترنت أو تنزيل صفحات المصحف من صفحة الإعدادات لتعمل دائماً بدون شبكة.
+          </p>
+        </div>
       ) : null}
 
       <svg
@@ -621,9 +679,12 @@ export function QuranViewer({
     const preloadList = [currentPage + 1, currentPage - 1, currentPage + 2];
     preloadList.forEach(p => {
       if (p >= 1 && p <= 604) {
-        const url = getPageImageUrl(p, 0);
-        const img = new Image();
-        img.src = url;
+        if (navigator.onLine) {
+          const url = getPageImageUrl(p, 0);
+          const img = new Image();
+          img.referrerPolicy = 'no-referrer';
+          img.src = url;
+        }
         if (!memoryWordsCache[p]) {
           void fetchAndCacheWordsForPage(p);
         }

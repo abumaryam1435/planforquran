@@ -6,7 +6,8 @@ import { getSafeCaches, getSafeLocalStorage } from './safariFixes';
 const PAGES_CACHE = 'quran-pages-v1';
 const IMAGES_CACHE = 'quran-images-v1';
 const AUDIO_CACHE = 'quran-audio-v1';
-const WORDS_CACHE = 'quran-words-v1';
+const WORDS_CACHE = 'quran-words-v2';
+const LEGACY_WORDS_CACHE = 'quran-words-v1';
 
 let activeDownloadController: AbortController | null = null;
 
@@ -164,6 +165,7 @@ export async function clearAllOfflineData(): Promise<void> {
     await safeCaches.delete(IMAGES_CACHE);
     await safeCaches.delete(AUDIO_CACHE);
     await safeCaches.delete(WORDS_CACHE);
+    await safeCaches.delete(LEGACY_WORDS_CACHE);
   } catch (e) {
     console.error('Failed to clear offline caches', e);
   }
@@ -223,18 +225,19 @@ export async function getUncachedPages(checkAudio: boolean): Promise<number[]> {
     }
 
     if (isFullyCached) {
-        // Check image
+        // Check image (canonical files.quran.app or legacy android.quran.com)
         const pagePad = i.toString().padStart(3, '0');
-        const imageUrl = `https://android.quran.com/data/width_1260/page${pagePad}.png`;
-        const cachedImg = await imageCache.match(imageUrl);
+        const primaryUrl = `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`;
+        const legacyUrl = `https://android.quran.com/data/width_1260/page${pagePad}.png`;
+        const cachedImg = (await imageCache.match(primaryUrl)) || (await imageCache.match(legacyUrl));
         if (!cachedImg) {
             isFullyCached = false;
         }
     }
 
     if (isFullyCached) {
-      // Check words JSON
-      const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${i}?words=true&word_fields=text_uthmani,line_number&per_page=50`;
+      // Check words JSON (unified v2 URL)
+      const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${i}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
       const cachedWords = await wordsCache.match(wordsUrl);
       if (!cachedWords) {
         isFullyCached = false;
@@ -255,11 +258,10 @@ export async function getUncachedPages(checkAudio: boolean): Promise<number[]> {
  */
 export async function getPageImageSrc(page: number, fallbackStep: number = 0): Promise<string> {
   const pagePad = page.toString().padStart(3, '0');
-  if (fallbackStep === 0) return `https://android.quran.com/data/width_1260/page${pagePad}.png`;
-  if (fallbackStep === 1) return `https://android.quran.com/data/width_1024/page${pagePad}.png`;
-  if (fallbackStep === 2) return `https://everyayah.com/data/quranpages_png/${pagePad}.png`;
-  if (fallbackStep === 3) return `https://static.quran.com/images/pages/page${pagePad}.png`;
-  return `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`;
+  if (fallbackStep === 0) return `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`;
+  if (fallbackStep === 1) return `https://android.quran.com/data/width_1260/page${pagePad}.png`;
+  if (fallbackStep === 2) return `https://android.quran.com/data/width_1024/page${pagePad}.png`;
+  return `https://files.quran.app/hafs/madani/width_1024/page${pagePad}.png`;
 }
 
 /**
@@ -324,11 +326,19 @@ export async function downloadPagesAndAudio(
   const signal = activeDownloadController.signal;
   isPausedState = false;
 
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.persist === 'function') {
+      await navigator.storage.persist();
+    }
+  } catch {}
+
   const pageCache = await safeCaches.open(PAGES_CACHE);
   const imageCache = await safeCaches.open(IMAGES_CACHE);
   const audioCache = await safeCaches.open(AUDIO_CACHE);
 
   let pagesProcessed = startIndex;
+  let failedImages = 0;
+  let failedAudios = 0;
 
   reportProgress({
     currentPage: pagesProcessed,
@@ -373,25 +383,27 @@ export async function downloadPagesAndAudio(
         estimatedSecondsRemaining: estSecRemaining,
       });
 
-      // 1. Download Page Image (High Res 1260x2038)
+      // 1. Download Page Image (High Res 1260x2038 via no-cors since files.quran.app omits ACAO)
       const pagePad = page.toString().padStart(3, '0');
       const directUrl = `https://files.quran.app/hafs/madani/width_1260/page${pagePad}.png`;
       const legacyUrl = `https://android.quran.com/data/width_1260/page${pagePad}.png`;
       const cachedImage = (await imageCache.match(directUrl)) || (await imageCache.match(legacyUrl));
       if (!cachedImage) {
-        try {
-          let imgRes = await fetch(directUrl, { signal });
-          if (!imgRes.ok) {
-            imgRes = await fetch(legacyUrl, { signal });
+        let imgSaved = false;
+        for (let attempt = 0; attempt < 2 && !imgSaved; attempt++) {
+          try {
+            const imgRes = await fetch(directUrl, { mode: 'no-cors', referrerPolicy: 'no-referrer', signal });
+            if (imgRes && (imgRes.ok || imgRes.type === 'opaque')) {
+              await imageCache.put(directUrl, imgRes);
+              imgSaved = true;
+            }
+          } catch (err: any) {
+            if (err.name === 'AbortError') throw err;
+            if (attempt === 0) await new Promise((r) => window.setTimeout(r, 400));
+            else console.warn(`Could not download image for page ${page}`, err);
           }
-          if (imgRes.ok) {
-            await imageCache.put(directUrl, imgRes.clone());
-            await imageCache.put(legacyUrl, imgRes);
-          }
-        } catch (err: any) {
-          if (err.name === 'AbortError') throw err;
-          console.warn(`Could not download image for page ${page}`, err);
         }
+        if (!imgSaved) failedImages++;
       }
 
       // 2. Download Page JSON Metadata
@@ -413,8 +425,8 @@ export async function downloadPagesAndAudio(
         }
       }
 
-      // 2.5 Download Words JSON Metadata
-      const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${page}?words=true&word_fields=text_uthmani,line_number&per_page=50`;
+      // 2.5 Download Words JSON Metadata (unified v2 cache & URL)
+      const wordsUrl = `https://api.quran.com/api/v4/verses/by_page/${page}?words=true&word_fields=text_uthmani,line_number,page_number&per_page=100`;
       const wordsCache = await safeCaches.open(WORDS_CACHE);
       const cachedWords = await wordsCache.match(wordsUrl);
       if (!cachedWords) {
@@ -435,6 +447,8 @@ export async function downloadPagesAndAudio(
         const ayahs: AyahInfo[] = pageData.data.ayahs;
         let ayahCount = 0;
         totalAyahsInBatch += ayahs.length;
+
+        const downloadedSurahsInBatch = new Set<number>();
 
         for (const ayah of ayahs) {
           if (signal.aborted) throw new Error('Aborted');
@@ -468,20 +482,39 @@ export async function downloadPagesAndAudio(
           const reciterMeta = getReciterById(qari);
 
           if (reciterMeta?.source === 'goldenquran_timing' && reciterMeta.goldenQuranId) {
+            if (downloadedSurahsInBatch.has(ayah.surah.number)) continue;
+            downloadedSurahsInBatch.add(ayah.surah.number);
             const surahAudioUrl = getGoldenQuranSurahAudioUrl(reciterMeta.goldenQuranId, ayah.surah.number);
             try {
               if (!(await audioCache.match(surahAudioUrl))) {
-                const audioRes = await fetch(surahAudioUrl, {
-                  mode: 'no-cors',
-                  referrerPolicy: 'no-referrer',
-                  signal,
-                });
-                if (audioRes.ok || audioRes.type === 'opaque') {
-                  await audioCache.put(surahAudioUrl, audioRes);
+                let saved = false;
+                let corsFailed = false;
+                try {
+                  const corsRes = await fetch(surahAudioUrl, { referrerPolicy: 'no-referrer', signal });
+                  if (corsRes.ok) {
+                    await audioCache.put(surahAudioUrl, corsRes);
+                    saved = true;
+                  }
+                } catch (corsErr: any) {
+                  if (corsErr?.name === 'AbortError') throw corsErr;
+                  corsFailed = true;
                 }
+                if (!saved && corsFailed && navigator.onLine) {
+                  const opaqueRes = await fetch(surahAudioUrl, {
+                    mode: 'no-cors',
+                    referrerPolicy: 'no-referrer',
+                    signal,
+                  });
+                  if (opaqueRes && opaqueRes.type === 'opaque') {
+                    await audioCache.put(surahAudioUrl, opaqueRes);
+                    saved = true;
+                  }
+                }
+                if (!saved) failedAudios++;
               }
             } catch (err: any) {
               if (err.name === 'AbortError') throw err;
+              failedAudios++;
               console.warn(`Could not download surah audio for surah ${ayah.surah.number}`, err);
             }
           } else {
@@ -489,15 +522,21 @@ export async function downloadPagesAndAudio(
 
             const cachedAudio = await audioCache.match(audioUrl);
             if (!cachedAudio) {
-              try {
-                const audioRes = await fetch(audioUrl, { signal });
-                if (audioRes.ok) {
-                  await audioCache.put(audioUrl, audioRes);
+              let saved = false;
+              for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+                try {
+                  const audioRes = await fetch(audioUrl, { signal });
+                  if (audioRes.ok) {
+                    await audioCache.put(audioUrl, audioRes);
+                    saved = true;
+                  }
+                } catch (err: any) {
+                  if (err.name === 'AbortError') throw err;
+                  if (attempt === 0) await new Promise((r) => window.setTimeout(r, 400));
+                  else console.warn(`Could not download audio for surah ${ayah.surah.number} ayah ${ayah.numberInSurah}`, err);
                 }
-              } catch (err: any) {
-                if (err.name === 'AbortError') throw err;
-                console.warn(`Could not download audio for surah ${ayah.surah.number} ayah ${ayah.numberInSurah}`, err);
               }
+              if (!saved) failedAudios++;
             }
           }
         }
@@ -507,18 +546,22 @@ export async function downloadPagesAndAudio(
       downloadedPagesInBatch = pagesProcessed;
     }
 
+    const hasFailures = failedImages > 0 || failedAudios > 0;
     reportProgress({
       currentPage: pages.length,
       totalPages: pages.length,
       currentAyah: 0,
       totalAyahs: 0,
-      statusText: 'تم التنزيل بنجاح واكتمل حفظ المحتوى!',
+      statusText: hasFailures
+        ? `اكتمل مع تعذر تنزيل ${failedImages} صفحة و ${failedAudios} مقطع صوتي`
+        : 'تم التنزيل بنجاح واكتمل حفظ المحتوى!',
       isDownloading: false,
       isPaused: false,
-      downloadedPagesCount: pages.length,
-      remainingPagesCount: 0,
+      downloadedPagesCount: Math.max(0, pages.length - failedImages),
+      remainingPagesCount: failedImages,
       downloadedAyahsCount: downloadedAyahsInBatch,
       totalAyahsInBatch: totalAyahsInBatch,
+      error: hasFailures ? `تعذر تنزيل بعض الملفات (${failedImages} صورة، ${failedAudios} صوت)` : undefined,
     });
 
     currentPagesQueue = [];

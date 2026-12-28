@@ -87,7 +87,7 @@ self.addEventListener('activate', (event) => {
                   statuses: [0, 200]
                 },
                 expiration: {
-                  maxEntries: 1000,
+                  maxEntries: 2500,
                   maxAgeSeconds: 60 * 60 * 24 * 365
                 }
               }
@@ -110,12 +110,12 @@ self.addEventListener('activate', (event) => {
               urlPattern: /^https:\/\/api\.quran\.com\/api\/v4\/verses\/.*/,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'quran-words-v1',
+                cacheName: 'quran-words-v2',
                 cacheableResponse: {
                   statuses: [0, 200]
                 },
                 expiration: {
-                  maxEntries: 700,
+                  maxEntries: 1000,
                   maxAgeSeconds: 60 * 60 * 24 * 365
                 }
               }
@@ -125,11 +125,26 @@ self.addEventListener('activate', (event) => {
               handler: 'CacheFirst',
               options: {
                 cacheName: 'quran-audio-v1',
+                rangeRequests: true,
                 cacheableResponse: {
                   statuses: [0, 200, 206]
                 },
                 expiration: {
-                  maxEntries: 7500,
+                  maxEntries: 20000,
+                  maxAgeSeconds: 60 * 60 * 24 * 365
+                }
+              }
+            },
+            {
+              urlPattern: /^https:\/\/cdn\.goldenquran\.org\/recitations\/.*\.mp3$/,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'quran-audio-v1',
+                cacheableResponse: {
+                  statuses: [0, 200, 206]
+                },
+                expiration: {
+                  maxEntries: 1000,
                   maxAgeSeconds: 60 * 60 * 24 * 365
                 }
               }

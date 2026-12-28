@@ -26,6 +26,8 @@ import {
   normalizeSavedQari,
   TOTAL_MUSHAF_PAGES,
   TOTAL_MUSHAF_AYAHS,
+  TOTAL_MUSHAF_SURAHS,
+  OfflineStorageStats,
   DetailedDownloadProgress,
   subscribeToDetailedDownload,
   getDownloadState,
@@ -53,39 +55,42 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
   const [wifiOnly, setWifiOnly] = useState<boolean>(() => {
     return getSafeLocalStorage().getItem('offline_download_wifi_only') === 'true';
   });
-  const [storageStats, setStorageStats] = useState<{
-    cachedPages: number;
-    cachedAudios: number;
-    storageMB: number;
-    isPagesComplete: boolean;
-    isAudioComplete: boolean;
-    isFullyOfflineReady: boolean;
-  }>({
+  const [storageStats, setStorageStats] = useState<OfflineStorageStats>({
     cachedPages: 0,
     cachedAudios: 0,
+    audioTotal: isHadrReciter(selectedQari) ? TOTAL_MUSHAF_SURAHS : TOTAL_MUSHAF_AYAHS,
+    audioUnit: isHadrReciter(selectedQari) ? 'surah' : 'ayah',
+    totalCachedAudios: 0,
     storageMB: 0,
     isPagesComplete: false,
     isAudioComplete: false,
-    isFullyOfflineReady: false
+    isFullyOfflineReady: false,
+    isPersistent: false,
+    selectedQari
   });
   const [isRefreshingStats, setIsRefreshingStats] = useState<boolean>(false);
   const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
+
+  const selectedQariRef = React.useRef(selectedQari);
+  useEffect(() => {
+    selectedQariRef.current = selectedQari;
+    refreshStats(selectedQari);
+  }, [selectedQari]);
 
   useEffect(() => {
     const unsub = subscribeToDetailedDownload((state) => {
       setDownloadProgress(state);
       // Auto-refresh stats when download completes or pauses
       if (!state.isDownloading) {
-        refreshStats();
+        refreshStats(selectedQariRef.current);
       }
     });
-    refreshStats();
     return () => unsub();
   }, []);
 
-  const refreshStats = async () => {
+  const refreshStats = async (qariOverride?: string) => {
     setIsRefreshingStats(true);
-    const stats = await getOfflineStorageStats();
+    const stats = await getOfflineStorageStats(qariOverride || selectedQariRef.current);
     setStorageStats(stats);
     setIsRefreshingStats(false);
   };
@@ -116,7 +121,10 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
   };
 
   const pagesPercent = Math.min(100, Math.round((storageStats.cachedPages / TOTAL_MUSHAF_PAGES) * 100));
-  const audioPercent = Math.min(100, Math.round((storageStats.cachedAudios / TOTAL_MUSHAF_AYAHS) * 100));
+  const audioTotal = storageStats.audioTotal || (isHadrReciter(selectedQari) ? TOTAL_MUSHAF_SURAHS : TOTAL_MUSHAF_AYAHS);
+  const audioPercent = Math.min(100, Math.round((storageStats.cachedAudios / audioTotal) * 100));
+  const isSelectedHadr = storageStats.audioUnit === 'surah';
+  const audioUnitLabel = isSelectedHadr ? 'سورة' : 'آية';
 
   return (
     <div className="bg-white dark:bg-[#1A1A1A] rounded-[32px] border border-[#1A2E1A]/10 dark:border-white/10 shadow-sm overflow-hidden font-rtl text-right">
@@ -140,7 +148,7 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
         </div>
 
         <button
-          onClick={refreshStats}
+          onClick={() => refreshStats()}
           disabled={isRefreshingStats || downloadProgress.isDownloading}
           className="p-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-white/5 text-gray-500 dark:text-gray-400 transition-colors disabled:opacity-50 cursor-pointer"
           title="تحديث حالة الذاكرة"
@@ -226,8 +234,8 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
                 )}
                 <div>
                   {downloadProgress.mode === 'pages' && `صفحة ${downloadProgress.pagesDownloaded} من ${TOTAL_MUSHAF_PAGES}`}
-                  {downloadProgress.mode === 'audio' && `آية ${downloadProgress.audioDownloaded} من ${TOTAL_MUSHAF_AYAHS}`}
-                  {downloadProgress.mode === 'both' && `(صفحات: ${downloadProgress.pagesDownloaded}/604 | صوتيات: ${downloadProgress.audioDownloaded}/6236)`}
+                  {downloadProgress.mode === 'audio' && `${downloadProgress.audioUnit === 'surah' ? 'سورة' : 'آية'} ${downloadProgress.audioDownloaded} من ${downloadProgress.totalAudio}`}
+                  {downloadProgress.mode === 'both' && `(صفحات: ${downloadProgress.pagesDownloaded}/${TOTAL_MUSHAF_PAGES} | صوتيات: ${downloadProgress.audioDownloaded}/${downloadProgress.totalAudio})`}
                 </div>
               </div>
 
@@ -268,6 +276,14 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Persistent warning if last completed download had missing files */}
+        {!downloadProgress.isDownloading && !downloadProgress.isPaused && downloadProgress.error && (
+          <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>{downloadProgress.error}</span>
+          </div>
+        )}
 
         {/* 2-Column Status Cards: Pages & Audio */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -338,7 +354,7 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
                   : 'bg-gray-200 text-gray-700 dark:bg-white/10 dark:text-gray-300'
               }`}>
-                {storageStats.isAudioComplete ? 'مكتمل' : `${storageStats.cachedAudios} / ${TOTAL_MUSHAF_AYAHS}`}
+                {storageStats.isAudioComplete ? 'مكتمل' : `${storageStats.cachedAudios} / ${audioTotal}`}
               </span>
             </div>
 
@@ -351,7 +367,7 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
 
             <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400">
               <span>نسبة التنزيل: <strong className="text-gray-700 dark:text-gray-200 font-mono">{audioPercent}%</strong></span>
-              <span>الحجم: ~420 ميغابايت</span>
+              <span>{isSelectedHadr ? '114 سورة كاملة' : 'الحجم: ~420 ميغابايت'}</span>
             </div>
 
             <button
@@ -366,12 +382,16 @@ export const OfflineDownloadCard: React.FC<OfflineDownloadCardProps> = ({
               {storageStats.isAudioComplete ? (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>تم تنزيل الصوتيات بالكامل</span>
+                  <span>تم تنزيل صوتيات هذا القارئ بالكامل</span>
                 </>
               ) : (
                 <>
                   <Download className="w-4 h-4" />
-                  <span>تنزيل صوتيات القارئ (6236 آية)</span>
+                  <span>
+                    {storageStats.cachedAudios > 0
+                      ? `استكمال صوتيات القارئ (${audioTotal - storageStats.cachedAudios} ${audioUnitLabel} متبقية)`
+                      : `تنزيل صوتيات القارئ (${audioTotal} ${audioUnitLabel})`}
+                  </span>
                 </>
               )}
             </button>

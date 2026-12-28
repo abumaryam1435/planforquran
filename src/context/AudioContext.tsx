@@ -914,12 +914,17 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
           const audioCache = await safeCaches.open('quran-audio-v1');
           const cachedRes = await audioCache.match(surahUrl);
           if (cachedRes) {
-            isAudioCached = true;
-            if (cachedRes.ok && cachedRes.type !== 'opaque') {
+            if (cachedRes.type !== 'opaque' && cachedRes.ok) {
               const blob = await cachedRes.blob();
               if (blob && blob.size >= 1024) {
+                isAudioCached = true;
                 audioBlobUrl = URL.createObjectURL(blob);
+              } else if (navigator.onLine) {
+                await audioCache.delete(surahUrl).catch(() => {});
               }
+            } else if (cachedRes.type === 'opaque') {
+              // Served offline via Service Worker runtimeCaching route for cdn.goldenquran.org
+              isAudioCached = true;
             }
           }
         } catch {}
@@ -1059,15 +1064,21 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
 
     const playDirectNetworkFallback = () => {
       if (thisRequestId !== activeAyahRequestIdRef.current) return;
-      // Evict possibly corrupt blob/cache entry and stream directly from EveryAyah URL
+      // Only evict cached entry if online AND the audio element reports an actual decode/format error
       const badBlob = preloadedBlobMapRef.current.get(audioUrl);
       if (badBlob) {
         preloadedBlobMapRef.current.delete(audioUrl);
         try { URL.revokeObjectURL(badBlob); } catch {}
       }
-      const safeCaches = getSafeCaches();
-      if (safeCaches) {
-        safeCaches.open('quran-audio-v1').then(c => c.delete(audioUrl)).catch(() => {});
+      const mediaErrCode = audio.error?.code;
+      const isCorruptMedia =
+        mediaErrCode === 3 /* MEDIA_ERR_DECODE */ ||
+        mediaErrCode === 4 /* MEDIA_ERR_SRC_NOT_SUPPORTED */;
+      if (navigator.onLine && isCorruptMedia) {
+        const safeCaches = getSafeCaches();
+        if (safeCaches) {
+          safeCaches.open('quran-audio-v1').then(c => c.delete(audioUrl)).catch(() => {});
+        }
       }
       triedDirectFallback = true;
       audio.src = audioUrl;
@@ -1513,6 +1524,7 @@ export const AudioProvider: React.FC<{children: ReactNode}> = ({ children }) => 
       <audio 
         ref={audioRef}
         preload="auto"
+        referrerPolicy="no-referrer"
         onTimeUpdate={handleTimeUpdate}
         onEnded={handleAudioEnded}
         onSeeked={() => {
